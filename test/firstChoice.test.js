@@ -428,7 +428,7 @@ test('the status names what the page needs for the choice, in the administrator\
         assert.equal(status.source, 'none');
         assert.equal(status.legacyCloudEnv, true);
         assert.equal(status.envOverridden, false);
-        assert.equal(status.selfHostingDocsUrl, 'https://docs.beeflow.ai/self-hosting');
+        assert.equal(status.selfHostingDocsUrl, 'https://github.com/Bee-Flow/Bee-Flow/blob/main/docs/docs/self-hosting/index.md');
         assert.equal(status.texts.consent, nl[SETUP_TEXTS.consent]);
         assert.ok(status.texts.consent.includes('{host}'), 'the page fills in the host');
         assert.equal(status.texts.selfHostingLink, nl[SETUP_TEXTS.selfHostingLink]);

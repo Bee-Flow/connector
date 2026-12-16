@@ -79,6 +79,11 @@ app.use('/', require('./talkBot'));
 // SaaS that made it.
 require('./studioAppMenus').mountPushHook(app);
 
+// The Bee Flow server asks which Windmill flows listen to this Nextcloud (an
+// org admin opened the Windmill import). Same caller and tenant-key HMAC as
+// the push above; the answer is a summary, never a row (windmillInventory.js).
+require('./windmillInventory').mountInventoryHook(app);
+
 app.use(appApiAuthMiddleware);
 
 // Body parsing sits AFTER the auth gate on purpose. Every route reached before
@@ -175,19 +180,12 @@ setImmediate(() => {
     });
 });
 
-// @nextcloud/l10n bundled into the SPA pings these endpoints on every page
-// load to fetch translations from a "real" NC instance. The Bee Flow server
-// doesn't host them — forwarding produces 404 spam in the console. Return
-// an empty translation table so the lib falls back to English silently.
-app.get(['/api/languages/user/locales', '/api/languages/user/strings/:lang',
-        '/api/languages/public/strings/:lang'], (_req, res) => {
-    res.json({ translations: {}, pluralForm: 'nplurals=2; plural=(n != 1);' });
-});
-
 // Forward to SaaS by default. The deny-list below covers everything the
 // connector serves itself (lifecycle, static assets, SPA shell). Anything
 // else lands on the SaaS — that includes >50 backend mounts (`/auth`,
 // `/agents`, `/automation`, `/integrations`, `/api/*` sub-routes, etc.).
+// This includes /api/languages/: the Hub reads the Bee Flow GUI catalogue
+// there and handles missing translations with its bundled English defaults.
 // A maintained allow-list drifted as new endpoints were added; the deny-
 // list captures the small, stable set of connector-owned paths instead.
 // `app-icon.svg` is the favicon the shell's own index.html links to. It was
@@ -250,6 +248,7 @@ app.get(['/js/embed', '/js/embed.js'], (_req, res) => {
     if (!content) return;
     content.innerHTML = '';
     var iframe = document.createElement('iframe');
+    iframe.title = 'Bee Flow';
     iframe.src = OC.generateUrl('${framePath}');
     // Deep link: a mail link such as .../embedded/bee_flow/main?path=/app/projects/p1
     // opens that screen inside the frame. Only a relative in-app path passes
@@ -262,6 +261,25 @@ app.get(['/js/embed', '/js/embed.js'], (_req, res) => {
             iframe.src += '?ncPath=' + encodeURIComponent(want);
         }
     } catch (e) { /* no deep link: land on the home screen */ }
+    // Files v2 adds numeric IDs to the Nextcloud page. The embedded chat can
+    // read this attribute from its own frame even after it changes its URL.
+    // Keep references out of requests to the web app, without reading files.
+    try {
+        var params = new URLSearchParams(window.location.search);
+        var ids = params.getAll('fileIds');
+        if (!params.has('path') && ids.length === 1 && ids[0].length <= 399
+            && /^[1-9][0-9]{0,18}(?:,[1-9][0-9]{0,18}){0,19}$/.test(ids[0])) {
+            iframe.referrerPolicy = 'no-referrer';
+            iframe.dataset.ncFileIds = ids[0];
+        }
+    } catch (e) { /* no selection */ }
+    // The language this person set in Nextcloud, as this page says it (<html lang>): the web app starts in it
+    // (agent-hub utils/ncLanguage.ts reads it once). It goes after the '#', the part of an address a browser
+    // keeps to itself, so it reaches the web app in this browser and no server.
+    try {
+        var lang = String((document.documentElement && document.documentElement.lang) || '').split(/[-_]/)[0].toLowerCase();
+        if (/^[a-z]{2,3}$/.test(lang)) iframe.src += '#ncLang=' + lang;
+    } catch (e) { /* no language: the web app picks its own */ }
     // Height was hardcoded to calc(100vh - 50px), i.e. an assumption that
     // Nextcloud's chrome above #content is exactly 50px. It is not, and the
     // difference is paid by the BOTTOM of the frame — which is where the chat

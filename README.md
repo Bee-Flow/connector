@@ -60,7 +60,7 @@ sudo -u www-data php occ app_api:app:register bee_flow <daemon> \
     --env BEEFLOW_API_BASE_URL=<your Bee Flow server URL>     # or the word: cloud
 ```
 
-Left empty, the administrator chooses. An install-time value takes precedence over the setup page and cannot be changed from inside Nextcloud — useful for IaC / GitOps lockdown. For Bee Flow Cloud use the word `cloud`; the address `https://server.beeflow.nl` in that variable is not a choice by itself. To change the value, register the app again (`occ app_api:app:unregister bee_flow` without `--rm-data` keeps the data). An install that is already connected keeps its server across updates. See [the docs](https://docs.beeflow.ai/connector/setup-picker) for the full flow.
+Left empty, the administrator chooses. An install-time value takes precedence over the setup page and cannot be changed from inside Nextcloud — useful for IaC / GitOps lockdown. For Bee Flow Cloud use the word `cloud`; the address `https://server.beeflow.nl` in that variable is not a choice by itself. To change the value, register the app again (`occ app_api:app:unregister bee_flow` without `--rm-data` keeps the data). An install that is already connected keeps its server across updates. See [the docs](https://github.com/Bee-Flow/Bee-Flow/blob/main/docs/docs/connector/setup-picker.md) for the full flow.
 
 Subcommands:
 
@@ -124,7 +124,7 @@ through the PHP proxy, as on a Docker Socket Proxy daemon.
 The reverse proxy in front of Nextcloud must send `/exapps/` to HaRP's ExApps
 port (8780 by default); Nextcloud All-in-One does this by itself. The nginx
 block the sandbox runs, an Apache example and a check are in
-[Deploy daemon and reverse proxy](https://docs.beeflow.ai/connector/deploy-daemon).
+[Deploy daemon and reverse proxy](https://github.com/Bee-Flow/Bee-Flow/blob/main/docs/docs/connector/deploy-daemon.md).
 
 HaRP holds long-lived streams open (`HP_TIMEOUT_SERVER`, default 1800s). Whatever
 sits in front of Nextcloud must not cut them shorter:
@@ -135,7 +135,7 @@ sits in front of Nextcloud must not cut them shorter:
 | Caddy | `read_timeout 1800s` |
 | Traefik | `responseHeaderTimeout: 1800s` |
 | Apache | `ProxyTimeout 1800` |
-| Cloudflare (proxy or Tunnel) | Route order, challenges, upload size: see [Nextcloud behind Cloudflare](https://docs.beeflow.ai/connector/troubleshooting#cloudflare) |
+| Cloudflare (proxy or Tunnel) | Route order, challenges, upload size: see [Nextcloud behind Cloudflare](https://github.com/Bee-Flow/Bee-Flow/blob/main/docs/docs/connector/troubleshooting.md#nextcloud-behind-cloudflare-proxy-or-tunnel-cloudflare) |
 
 ### Two HaRP behaviours worth knowing
 
@@ -150,7 +150,7 @@ sits in front of Nextcloud must not cut them shorter:
   `GET /setup/diagnostics` (`callbackSignatures`). Behind a reverse proxy HaRP
   counts all visitors as one address unless `HP_TRUSTED_PROXY_IPS` names the
   proxy. Details:
-  [HaRP's temporary block](https://docs.beeflow.ai/connector/deploy-daemon#harp-block).
+  [HaRP's temporary block](https://github.com/Bee-Flow/Bee-Flow/blob/main/docs/docs/connector/deploy-daemon.md#harps-temporary-block-harp-block).
 - **Session caching.** `HP_SESSION_LIFETIME` (default 3s) caches the resolved
   Nextcloud session, so a just-changed permission can take a few seconds to be
   reflected.

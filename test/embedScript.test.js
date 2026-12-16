@@ -155,18 +155,39 @@ test('the Bee Flow page frames the SPA, whatever path it was reached on', () => 
 
 // ── Deep link: ?path=/app/... on the Nextcloud page reaches the SPA as ?ncPath= ──
 
-function frameSrcFor(search) {
+function frameFor(search, lang) {
     const body = embedRoute.slice(embedRoute.indexOf('(function()'), embedRoute.lastIndexOf('})();') + 5);
     const script = body.replace(/\$\{config\.appId\}/g, 'bee_flow').replace(/\$\{framePath\}/g, '/frame/');
-    const iframe = { style: { cssText: '', height: '' }, getBoundingClientRect: () => ({ top: 50 }) };
+    const iframe = { dataset: {}, style: { cssText: '', height: '' }, getBoundingClientRect: () => ({ top: 50 }) };
     new Function('document', 'OC', 'window', 'setTimeout', 'ResizeObserver', script)(
-        { getElementById: () => ({ innerHTML: '', appendChild() {} }), createElement: () => iframe },
+        { getElementById: () => ({ innerHTML: '', appendChild() {} }), createElement: () => iframe, ...(lang === undefined ? {} : { documentElement: { lang } }) },
         { generateUrl: (p) => p },
         { innerHeight: 900, location: { search }, addEventListener() {} },
         () => {}, undefined,
     );
-    return iframe.src;
+    return iframe;
 }
+
+function frameSrcFor(search, lang) {
+    return frameFor(search, lang).src;
+}
+
+test('a Files selection stays on the iframe element, out of the web app request', () => {
+    for (const ids of ['1', '12,34,567', Array(20).fill('9876543210123456789').join(',')]) {
+        const frame = frameFor('?fileIds=' + encodeURIComponent(ids), 'nl-NL');
+        assert.equal(frame.dataset.ncFileIds, ids);
+        assert.equal(frame.referrerPolicy, 'no-referrer');
+        assert.equal(frame.title, 'Bee Flow');
+        assert.equal(frame.src, '/frame/#ncLang=nl');
+    }
+});
+
+test('a Files selection must be one bounded list of positive decimal IDs and never accompany a deep link', () => {
+    for (const ids of ['', '0', '01', '-1', '1,,3', '2%0A', 'path.txt', '1&fileIds=2', '1&path=/app/agents',
+        '12345678901234567890', Array(21).fill('1').join(',')]) {
+        assert.equal(frameFor('?fileIds=' + ids).dataset.ncFileIds, undefined, ids);
+    }
+});
 
 test('a valid in-app path is handed to the frame as ncPath', () => {
     assert.equal(
@@ -180,4 +201,22 @@ test('anything but a relative in-app path is dropped', () => {
         assert.equal(frameSrcFor('?path=' + encodeURIComponent(bad)), '/frame/', bad);
     }
     assert.equal(frameSrcFor(''), '/frame/');
+});
+
+// ── Language: the one this person set in Nextcloud starts the web app, and stays in the browser ──
+
+test('the language of the Nextcloud page is handed to the frame after the #', () => {
+    assert.equal(frameSrcFor('', 'nl'), '/frame/#ncLang=nl');
+    assert.equal(frameSrcFor('', 'de-DE'), '/frame/#ncLang=de');
+    assert.equal(frameSrcFor('', 'pt_BR'), '/frame/#ncLang=pt');
+    assert.equal(
+        frameSrcFor('?path=' + encodeURIComponent('/app/cowork'), 'nl'),
+        '/frame/?ncPath=' + encodeURIComponent('/app/cowork') + '#ncLang=nl',
+    );
+});
+
+test('a page without a usable language hands none on', () => {
+    for (const none of [undefined, '', 'x', 'nl"><script>', '12']) {
+        assert.equal(frameSrcFor('', none), '/frame/', String(none));
+    }
 });

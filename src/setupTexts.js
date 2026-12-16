@@ -8,7 +8,7 @@
 
 // Where the self-hosted card points for running a Bee Flow server: the
 // documentation site the App Store description already links to.
-const SELF_HOSTING_DOCS_URL = 'https://docs.beeflow.ai/self-hosting';
+const SELF_HOSTING_DOCS_URL = 'https://github.com/Bee-Flow/Bee-Flow/blob/main/docs/docs/self-hosting/index.md';
 
 // The texts of the choice itself. The page gets them from GET /setup/status.
 // `{host}` is filled in by the page with the host of the server about to be
@@ -40,9 +40,9 @@ const CONNECT_ERRORS = {
     version_mismatch: 'This Bee Flow server and this connector do not work together in these versions. '
         + 'Update both to their latest release, then try again.',
     pairing_code_required: 'This Bee Flow server asks for a pairing code. Generate one in Bee Flow '
-        + '(Settings → Organisation → Pair a new Nextcloud), enter it here and connect again.',
+        + '(Admin dashboard → Connections → Nextcloud → Pair a new Nextcloud), enter it here and connect again.',
     pairing_code_invalid: 'This Bee Flow server does not accept this pairing code: it is mistyped, expired or already used. '
-        + 'Generate a new one in Bee Flow (Settings → Organisation → Pair a new Nextcloud), enter it here and connect again.',
+        + 'Generate a new one in Bee Flow (Admin dashboard → Connections → Nextcloud → Pair a new Nextcloud), enter it here and connect again.',
 };
 /** @typedef {keyof typeof CONNECT_ERRORS} ConnectErrorCode */
 

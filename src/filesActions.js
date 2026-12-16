@@ -41,12 +41,9 @@
  *     ?fileIds=<ids>`. That page 404s unless `<name>` is a REGISTERED TOP-MENU
  *     entry, and it runs that entry's scripts; `<rest>` is free.
  *
- * KNOWN INCOMPLETE, deliberately: the redirect lands on the Bee Flow SPA with
- * `?fileIds=` in the query, and the SPA does not read that parameter yet. So
- * today these entries open Bee Flow; they do not yet open it *with the file in
- * context*. The connector half is what makes AppAPI mount the plugin at all,
- * and it is useless to ship the SPA half first — but the feature is not
- * finished until `Bee-Flow/hive` consumes `fileIds`.
+ * The embed script hands at most 20 numeric IDs to the chat as local
+ * references. Opening the composer does not download the files, run an
+ * automation, or send a message. Older web apps simply open their home page.
  */
 
 const config = require('./config');

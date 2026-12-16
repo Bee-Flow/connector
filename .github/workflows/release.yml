@@ -8,7 +8,7 @@ name: release
 # ubuntu-latest, arm64 on the free ubuntu-24.04-arm runner (free because this
 # repo is public). No QEMU emulation. The per-arch images are pushed by digest
 # and stitched into a multi-arch manifest list in the `merge` job. Per-platform
-# GHA build cache keeps the expensive spa-build stage (hive clone + npm ci +
+# GHA build cache keeps the expensive spa-build stage (source checkout + npm ci +
 # Vite build) warm across releases.
 #
 # Required GitHub Actions secrets (configure on the `release` environment):
@@ -34,7 +34,6 @@ env:
   # Must match <docker-install><image> in appinfo/info.xml so AppAPI pulls
   # the same image admins see referenced in the manifest.
   IMAGE: ghcr.io/bee-flow/connector
-  HIVE_REPO: Bee-Flow/hive
 
 jobs:
   # ── prepare: resolve version + frontend ref, fail fast on metadata drift ──
@@ -42,7 +41,6 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.ver.outputs.version }}
-      hive_sha: ${{ steps.hive.outputs.sha }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -67,17 +65,8 @@ jobs:
             exit 1
           fi
 
-      # Resolve hive main → an immutable commit SHA, ONCE. Both arch builds and
-      # the SBOM then reference the identical frontend commit, and the GHA cache
-      # key for the spa-build stage is stable for the whole release (pinning to
-      # the moving `main` ref instead would defeat reproducibility).
-      - name: Resolve hive main SHA
-        id: hive
-        run: |
-          sha=$(git ls-remote "https://github.com/${HIVE_REPO}.git" refs/heads/main | cut -f1)
-          if [ -z "$sha" ]; then echo "::error::could not resolve ${HIVE_REPO} main"; exit 1; fi
-          echo "sha=$sha" >> "$GITHUB_OUTPUT"
-          echo "hive main → $sha"
+      - name: Verify the Bee Flow source commit is recorded
+        run: grep -qxE '[0-9a-f]{40}' BEEFLOW_SOURCE_COMMIT
 
   # ── build: one native runner per arch, push by digest (no tags) ──
   build:
@@ -121,9 +110,6 @@ jobs:
           context: .
           file: ./Dockerfile
           platforms: ${{ matrix.platform }}
-          # Pin the frontend to the exact hive commit resolved in `prepare`.
-          build-args: |
-            HIVE_REF=${{ needs.prepare.outputs.hive_sha }}
           cache-from: type=gha,scope=connector-${{ matrix.arch }}
           cache-to: type=gha,scope=connector-${{ matrix.arch }},mode=max
           # Reproducible builds matter for App Store audits.
@@ -202,7 +188,7 @@ jobs:
       - name: Build app tarball
         run: |
           mkdir -p dist staging/${{ env.APP_ID }}
-          cp -r appinfo img l10n CHANGELOG.md README.md LICENSE staging/${{ env.APP_ID }}/
+          cp -r appinfo img l10n CHANGELOG.md README.md LICENSE BEEFLOW_SOURCE_COMMIT staging/${{ env.APP_ID }}/
           tar -czf dist/${{ env.APP_ID }}.tar.gz -C staging ${{ env.APP_ID }}
 
       - name: Sign tarball

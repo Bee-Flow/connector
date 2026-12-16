@@ -78,7 +78,7 @@ Er wordt niets in bulk geëxporteerd, en standaard wordt niets gekopieerd, gespi
 
 Documentatie (Engels): [Connector documentation](https://github.com/Bee-Flow/Bee-Flow/blob/main/docs/docs/connector/index.md). Vragen: **info@beeflow.nl**.
         ]]></description>
-    <version>2.1.0</version>
+    <version>2.1.1</version>
     <licence>AGPL-3.0-or-later</licence>
     <author mail="tomkooy@beeflow.nl" homepage="https://beeflow.nl/">Bee Flow B.V.</author>
     <namespace>BeeFlow</namespace>
@@ -270,6 +270,10 @@ Documentatie (Engels): [Connector documentation](https://github.com/Bee-Flow/Bee
             <route><url>^/?img\/.*</url><verb>GET</verb><access_level>PUBLIC</access_level></route>
             <route><url>^/?js\/.*</url><verb>GET</verb><access_level>PUBLIC</access_level></route>
             <route><url>^/?assets\/.*</url><verb>GET</verb><access_level>PUBLIC</access_level></route>
+            <route><url>^/?app-icon\.svg$</url><verb>GET</verb><access_level>PUBLIC</access_level></route>
+            <route><url>^/?beeflow-runtime\.js$</url><verb>GET</verb><access_level>PUBLIC</access_level></route>
+            <route><url>^/?n8n-color\.png$</url><verb>GET</verb><access_level>PUBLIC</access_level></route>
+            <route><url>^/?(fonts|module-shims|monaco)\/.*</url><verb>GET</verb><access_level>PUBLIC</access_level></route>
 
             <!-- Application API surface (proxied to SaaS).
                  USER (not PUBLIC) so AppAPI forwards the NC userId in

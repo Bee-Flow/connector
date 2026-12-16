@@ -918,7 +918,7 @@ cmd_up() {
         docker pull "$IMAGE"
     else
         b "[1/7] Building $IMAGE locally (~1-3 min one-off; pre-built dev images live at ghcr.io/bee-flow/connector:dev)"
-        # Self-contained build: Dockerfile clones Bee-Flow/hive anonymously
+        # Self-contained build: Dockerfile fetches Agent Hub from Bee-Flow/Bee-Flow
         # over HTTPS at build time. Context is the connector dir only — no
         # agent-hub/ sibling, no SSH key, no GitHub token required.
         docker build -t "$IMAGE" "$CONNECTOR_DIR"

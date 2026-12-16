@@ -51,7 +51,7 @@ Bee Flow service. In-scope concerns include:
 
 Out of scope:
 
-- Issues in the embedded SPA (`Bee-Flow/hive`) — report there
+- Issues in the embedded Agent Hub — report them in [Bee-Flow/Bee-Flow](https://github.com/Bee-Flow/Bee-Flow/security)
 - Issues in the Bee Flow server (`Bee-Flow/beeflow`) — report there
 - Misconfigurations of self-hosted Nextcloud instances by their operators
 - Theoretical vulnerabilities without a concrete exploitation path

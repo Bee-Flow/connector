@@ -168,7 +168,7 @@ ExApp — a restart is not enough.
 docker build -t ghcr.io/bee-flow/connector:dev .
 ```
 
-The Dockerfile clones [`Bee-Flow/hive`](https://github.com/Bee-Flow/hive) anonymously over HTTPS at build time and bakes the SPA into the image — no SSH key or GitHub token required. Pass `--build-arg HIVE_REF=v0.1.0` to pin a specific frontend tag.
+The Dockerfile builds Agent Hub from [Bee-Flow/Bee-Flow](https://github.com/Bee-Flow/Bee-Flow). Releases record the exact connector source commit in `BEEFLOW_SOURCE_COMMIT` and use it for the built-in frontend. A local checkout without that file can pass `--build-arg BEEFLOW_SOURCE_REF=<published-commit>`.
 
 ## Tests
 

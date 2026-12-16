@@ -103,6 +103,12 @@ const EXPECTED = [
     ['index.html', 'GET', ACCESS.PUBLIC],
     ['assets/index-abc123.js', 'GET', ACCESS.PUBLIC],
     ['favicon.ico', 'GET', ACCESS.PUBLIC],
+    ['app-icon.svg', 'GET', ACCESS.PUBLIC],
+    ['beeflow-runtime.js', 'GET', ACCESS.PUBLIC],
+    ['n8n-color.png', 'GET', ACCESS.PUBLIC],
+    ['fonts/font.woff2', 'GET', ACCESS.PUBLIC],
+    ['module-shims/react.js', 'GET', ACCESS.PUBLIC],
+    ['monaco/vs/loader.js', 'GET', ACCESS.PUBLIC],
     ['img/app.svg', 'GET', ACCESS.PUBLIC],
     ['js/embed.js', 'GET', ACCESS.PUBLIC],
     // Admin-only connector actions must NOT be absorbed by the USER catch-all.

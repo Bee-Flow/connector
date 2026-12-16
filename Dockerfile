@@ -2,90 +2,34 @@
 #
 # Bee Flow Nextcloud connector — Docker image.
 #
-# Self-contained, reviewer-reproducible build: clones the Bee Flow frontend
-# (Bee-Flow/hive) anonymously over HTTPS at build time. Anyone (including
-# Nextcloud App Store reviewers and CI runners) can rebuild the exact same
-# image without any GitHub token, SSH key or private credential.
-#
-# Build:
-#     cd nextcloud-connector            # or any clone of Bee-Flow/connector
-#     docker build -t bf-connector:dev .
-#
-# Pin the frontend to a specific tag/commit/branch (recommended for
-# reproducible releases) via HIVE_REF — defaults to `main`:
-#     docker build --build-arg HIVE_REF=v1.0.0 -t bf-connector:v1.0.0 .
-#
-# Override the source repo (e.g. for a fork) via HIVE_REPO:
-#     docker build --build-arg HIVE_REPO=<github-user>/bee-flow-fork \
-#                  --build-arg HIVE_REF=feature/foo .
+# The public connector mirror records the Bee Flow commit it came from.
+# Local builds from the source tree can pass BEEFLOW_SOURCE_REF explicitly.
 
-# ── Stage 1a: fetch the hive source at the pinned ref ────────────
-FROM node:22.23.5-alpine@sha256:1314fb30ec37592d5845e5a160d522c0e680972aa534549940b8d73bde88481a AS hive-src
-
-# git is enough — no SSH client, no credentials. Anonymous HTTPS fetch
-# works once Bee-Flow/hive is public. While the repo is still private
-# you can supply a token via BuildKit secret:
-#   echo $GITHUB_TOKEN | docker build --secret id=gh_token,src=- ...
-# The token is read inside the RUN and never lands in the image layers.
+FROM node:22.23.5-alpine@sha256:1314fb30ec37592d5845e5a160d522c0e680972aa534549940b8d73bde88481a AS frontend-source
 RUN apk add --no-cache git
-
-ARG HIVE_REPO=Bee-Flow/hive
-ARG HIVE_REF=main
-
-WORKDIR /spa
-# init+fetch+checkout (not `git clone --branch`): --branch only accepts a
-# branch or tag, but releases pin HIVE_REF to a commit SHA. GitHub's anonymous
-# HTTPS transport allows fetching an arbitrary SHA, and this form works equally
-# for a branch (the `main` default) or a tag.
-RUN --mount=type=secret,id=gh_token,required=false \
-    if [ -s /run/secrets/gh_token ]; then \
-        TOKEN=$(cat /run/secrets/gh_token); \
-        REMOTE="https://x-access-token:${TOKEN}@github.com/${HIVE_REPO}.git"; \
-    else \
-        REMOTE="https://github.com/${HIVE_REPO}.git"; \
+ARG BEEFLOW_SOURCE_REF=
+WORKDIR /source
+RUN --mount=type=bind,target=/connector,ro \
+    set -eu; \
+    revision="$BEEFLOW_SOURCE_REF"; \
+    if [ -f /connector/BEEFLOW_SOURCE_COMMIT ]; then \
+        revision="$(cat /connector/BEEFLOW_SOURCE_COMMIT)"; \
     fi; \
-    git init -q . \
-    && git remote add origin "$REMOTE" \
-    && git fetch --depth=1 origin "${HIVE_REF}" \
-    && git checkout -q FETCH_HEAD \
-    && rm -rf .git
+    revision="${revision:-main}"; \
+    git init -q .; \
+    git fetch --depth=1 https://github.com/Bee-Flow/Bee-Flow.git "$revision"; \
+    git checkout -q FETCH_HEAD
 
-# ── Stage 1b: build the React SPA from the fetched source ────────
 FROM node:22.23.5-alpine@sha256:1314fb30ec37592d5845e5a160d522c0e680972aa534549940b8d73bde88481a AS spa-build
-WORKDIR /spa
-
-# Lockfile-only layer first: `npm ci` re-runs ONLY when hive's dependencies
-# change, not on every hive source commit. Releases pin HIVE_REF to a per-release
-# SHA, so the source layer below busts whenever hive `main` moves — but this
-# (slow) dependency layer stays cached as long as the lockfiles are identical.
-COPY --from=hive-src /spa/package.json /spa/package-lock.json ./
+WORKDIR /source/agent-hub
+COPY --from=frontend-source /source/agent-hub/package*.json ./
 RUN npm ci --no-audit --no-fund
-
-# Bring in the rest of the source (cheap layer; busts on every hive commit).
-COPY --from=hive-src /spa/ ./
-
-# When the SPA runs inside Nextcloud, all its API calls must traverse NC's
-# signed-proxy route (/index.php/apps/app_api/proxy/<app_id>/...). Setting
-# VITE_API_URL at build time prefixes every `${API_BASE}/auth/...` call so
-# the request lands on NC's proxy → connector → SaaS. Vite's --base does
-# the same for static asset URLs in index.html.
+COPY --from=frontend-source /source/agent-hub/ ./
+COPY --from=frontend-source /source/hub-module-sdk/ /source/hub-module-sdk/
+COPY --from=frontend-source /source/tsconfig.base.json /source/tsconfig.base.json
 ARG APP_ID=bee_flow
 ENV VITE_API_URL=/index.php/apps/app_api/proxy/${APP_ID}
-
-# Hardcoded absolute paths in JSX (e.g. <img src="/bee-flow-logo.svg" />)
-# bypass Vite's --base rewrite. Strip the leading slash before build so they
-# resolve relative to the <base href> Vite injects, which routes through
-# NC's proxy back to this connector's static handler.
-RUN find . -path ./node_modules -prune -o \( -name '*.jsx' -o -name '*.js' -o -name '*.html' \) -print \
-    | xargs sed -i \
-        -e 's|src="/bee-flow-logo|src="bee-flow-logo|g' \
-        -e 's|src="/BeeFlow-logo|src="BeeFlow-logo|g' \
-        -e 's|href="/bee-flow-logo|href="bee-flow-logo|g' \
-        -e 's|href="/BeeFlow-logo|href="BeeFlow-logo|g' \
-        -e "s|'/bee-flow-logo|'bee-flow-logo|g" \
-        -e "s|'/BeeFlow-logo|'BeeFlow-logo|g"
-
-RUN npm run build -- --base=/index.php/apps/app_api/proxy/${APP_ID}/
+RUN npm run build -- --base="${VITE_API_URL}/"
 
 # Rebuild the HaRP-compatible 0.61.1 client with patched dependencies.
 # The source commit and module versions are fixed; the wire protocol stays 0.61.1.
@@ -132,7 +76,7 @@ COPY appinfo ./appinfo
 # replies, Assistant task errors). Nextcloud gets the same folder from the App
 # Store tarball for the menu labels and the settings form.
 COPY l10n ./l10n
-COPY --from=spa-build /spa/dist ./public
+COPY --from=spa-build /source/agent-hub/dist ./public
 
 # HaRP integration: install the runtime deps. ca-certificates is needed for
 # update-ca-certificates (harp-start.sh folds any CA HaRP drops into the trust

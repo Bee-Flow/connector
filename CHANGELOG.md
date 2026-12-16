@@ -7,23 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 The Nextcloud App Store reads the entry whose heading matches `<version>` in `appinfo/info.xml`.
 
-## [Unreleased]
+## [2.1.1] - 2026-12-16
+
+### Changed
+
+- **The built-in Bee Flow interface now comes from the same source revision as the Nextcloud connector.** This keeps the interface available for self-hosted setups without a separate web app URL.
 
 ### Added
 
 - **Bee Flow opens in the language you set in Nextcloud.** The Nextcloud page hands its language to the Bee Flow frame inside the browser, in the part of the address after the `#`, so it is not sent to the Bee Flow server. A language you pick in Bee Flow itself still wins.
-
-### Fixed
-
-- **A long App Studio step stopped after one minute.** An app step answers only when it is done, and an AI step that reads a stack of documents takes minutes; the connector gave up waiting after 60 seconds and the app said the step failed. App steps now get 7 minutes. Every other request keeps the 60-second guard (`BEEFLOW_UPSTREAM_HEADERS_TIMEOUT_MS`).
-
-## [2.1.0] - 2026-11-15
-
-### Added
 - **Automations can start on new mail in Nextcloud Mail.** The connector registers Mail's new-message event (`OCA\Mail\Events\NewMessageReceivedEvent`) with `webhook_listeners` and forwards it to Bee Flow as `mail.new`. What it forwards is the account, mailbox and message ids, the subject and when the message came in; never the body, the addresses or the attachments. Bee Flow reads the sender and whether there are attachments itself, as the owner of the mailbox. On a Mail version that cannot send this event to webhooks, or without Mail, the registration is skipped and logged, which is not an error, and Bee Flow reads new mail on its own schedule instead. Mail sends the event when it synchronises a mailbox, so a message reaches Bee Flow at the pace of that synchronisation (the background jobs of Nextcloud).
 - **Bee Flow can show which Windmill flows listen to this Nextcloud.** When an organisation administrator opens the Windmill import in Bee Flow, the Bee Flow server asks the connector (`/hooks/windmill-inventory`, signed with the tenant key like the other calls from the server) which `webhook_listeners` rows belong to Windmill, from the Flow app or from a Windmill server of its own. The connector answers per flow with the workspace, the flow's path, the events it listens to and whether a row has an event filter. The row's address, its token, its headers and credentials, the filter itself and the user filter stay in Nextcloud. The rows are only read, never changed: a Windmill trigger is switched off in Windmill. Without a chosen Bee Flow server the call is refused and nothing is read.
 - **The setup page shows how to install and update Bee Flow with Docker.** Under **Self-hosted server**, "No Bee Flow server yet? Install one with Docker" gives the command for the Bee Flow installer, a container published with every Bee Flow release that asks its questions in the terminal, generates every secret on that machine and prints a pairing code. An **Update** tab gives the command that updates an install, and **Other ways** the same installer as a script, the self-host script, Docker Compose and Kubernetes. The commands are fixed text: the page puts nothing of yours into them.
 - **The setup page finds a Bee Flow server on the same machine.** While no server is chosen, an administrator who opens the setup page sees "A Bee Flow server answers at …" when one runs on the Docker host or under the container name `beeflow-server`, on port 3001, with a button that fills in the address. Nothing is chosen by it: the pairing code and Connect still follow.
+
+### Fixed
+
+- **A long App Studio step stopped after one minute.** An app step answers only when it is done, and an AI step that reads a stack of documents takes minutes; the connector gave up waiting after 60 seconds and the app said the step failed. App steps now get 7 minutes. Every other request keeps the 60-second guard (`BEEFLOW_UPSTREAM_HEADERS_TIMEOUT_MS`).
 
 ## [2.0.0] - 2026-11-10
 

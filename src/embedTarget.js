@@ -15,8 +15,8 @@
  *      server's web app URL, saved next to the server URL in either picker.
  *      It is used only while that same server is the live one, so a failed
  *      switch can never pair one server's API with another's frontend.
- *   4. A self-hosted server without a web app URL gets the shell baked into
- *      this image (null here). No request goes to beeflow.nl.
+ *   4. A self-hosted server without a web app URL gets the local shell
+ *      (bundled or mounted). No request goes to beeflow.nl.
  *
  * Ahead of all four: while no server is chosen there is no shell host at all
  * (null), also with the lock of rule 1.
@@ -26,7 +26,7 @@
 
 const setupConfig = require('./setupConfig');
 
-/** @returns {string | null} the shell host, or null for the baked shell */
+/** @returns {string | null} the shell host, or null for the local fallback */
 function shellBaseUrl() {
     // Read per call, not at import: the live config object is the one the
     // pickers write to (and the one a test rebuilds).
@@ -41,4 +41,20 @@ function shellBaseUrl() {
     return null;
 }
 
-module.exports = { shellBaseUrl };
+// Only the explicitly built slim image can lack a local fallback. A first
+// install may still start without a server so the admin can use the picker.
+/** @param {string} apiBaseUrl */
+function needsWebUrl(apiBaseUrl) {
+    const config = require('./config');
+    return config.slimImage && apiBaseUrl !== setupConfig.CLOUD_URL &&
+        !config.embedBaseUrlLocked && !require('./shellFallback').hasLocalShell();
+}
+
+function checkShellAtBoot() {
+    const config = require('./config');
+    if (config.apiBaseUrl && needsWebUrl(config.apiBaseUrl) && !shellBaseUrl()) {
+        throw new Error('The slim connector needs BEEFLOW_EMBED_BASE_URL, a saved web app URL for this server or a static build at /app/public. Use the standard image for API-only installations.');
+    }
+}
+
+module.exports = { shellBaseUrl, needsWebUrl, checkShellAtBoot };

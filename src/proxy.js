@@ -243,7 +243,7 @@ function isSpaShellPath(urlPath) {
     return SPA_SHELL.test(String(urlPath).split('?')[0]);
 }
 
-// Map a connector-local shell path onto the cloud's `/embed/` storage prefix:
+// Map a connector-local shell path onto the selected host's `/embed/` storage prefix:
 // `/` → `/embed/`, `/assets/x.js` → `/embed/assets/x.js`.
 /** @param {string} p */
 function rewriteToEmbed(p) {
@@ -536,25 +536,10 @@ function buildApiProxyFor(target) {
     return mw;
 }
 
-// Proxy for the embedded SPA SHELL (index.html + hashed /assets, logos,
-// favicon). The shell used to be baked into this image at /public; we now
-// fetch it from the cloud frontend's `/embed/` build so a frontend deploy
-// reaches the embedded view without a connector release. The SPA itself is
-// still built with --base=/index.php/apps/app_api/proxy/<appId>/, so every
-// asset + API URL the browser resolves routes back through NC → connector —
-// only the bytes' origin moves from /public to the cloud.
-//
-// pathRewrite prepends `/embed`: the connector sees the NC-proxy-stripped
-// path (`/`, `/assets/x.js`, `/bee-flow-logo.png`) and maps it onto the
-// cloud's `/embed/` storage prefix (`/embed/`, `/embed/assets/x.js`, …).
-//
-// When the cloud is unreachable, answers 5xx, or has no index.html (404 on
-// `/` or `/index.html`), the handler calls the captured `next()` so the
-// request falls through to the retained express.static(/public) + baked
-// index.html — the offline fallback. We stash next on req.__shellNext
-// because http-proxy-middleware's hooks don't receive it. The response is
-// self-handled for that reason: the status must be seen before anything is
-// written to the browser.
+// Map the connector's document and asset paths to the selected host's /embed/
+// build. The browser continues to use Nextcloud URLs. Intercept the upstream
+// status before writing headers so the local shell or retry page
+// can handle errors. The proxy hooks need the original next() on the request.
 
 // Hop-by-hop headers (RFC 9110 §7.6.1) and cookies: never copied from the
 // shell host's answer onto ours. A cookie for beeflow.nl has no business on
@@ -591,7 +576,7 @@ function isShellDocument(url) {
 }
 
 /**
- * Whether an upstream answer should be replaced by the baked shell.
+ * Whether an upstream answer should be handled by the local fallback.
  * @param {number} status
  * @param {string} url  the connector-local path
  */
@@ -607,14 +592,14 @@ function isRuntimeSettings(url) {
     return String(url).split('?')[0] === RUNTIME_SETTINGS_PATH;
 }
 
-function buildEmbedProxy() {
-    const proxyFor = perTarget(buildEmbedProxyFor);
+function buildEmbedProxy(hasLocalShell = false) {
+    const proxyFor = perTarget(target => buildEmbedProxyFor(target, hasLocalShell));
     /** @type {(req: import('express').Request, res: import('express').Response, next: import('express').NextFunction) => unknown} */
     return (req, res, next) => {
-        if (hasTraversal(req.url)) return next(); // the baked bundle; express.static refuses traversal itself
+        if (hasTraversal(req.url)) return next(); // the local fallback; express.static refuses traversal itself
         // Per request: the shell host follows the live server choice (#401).
         // null = a self-hosted server without a web app URL, which gets the
-        // baked shell rather than Cloud's frontend.
+        // local fallback rather than Cloud's frontend.
         const target = shellBaseUrl();
         if (!target) return next();
         // Never let the shell hop be compressed either. Nextcloud's AppAPI
@@ -679,8 +664,9 @@ function sendWithNonceRoom(proxyRes, res) {
     });
 }
 
-/** @param {string} target */
-function buildEmbedProxyFor(target) {
+/** @param {string} target
+ * @param {boolean} hasLocalShell */
+function buildEmbedProxyFor(target, hasLocalShell) {
     const agent = agentFor(target);
     /**
      * @param {import('http').IncomingMessage} req
@@ -689,7 +675,7 @@ function buildEmbedProxyFor(target) {
      */
     const fallBack = (req, res, why) => {
         if (req.__shellUrl !== undefined) req.url = req.__shellUrl;
-        log.warn(`[EmbedProxy] ${req.method} ${req.url}: ${why} — falling back to baked /public`);
+        log.warn(`[EmbedProxy] ${req.method} ${req.url}: ${why} — falling back to local /public handler`);
         if (!res.headersSent && typeof req.__shellNext === 'function') {
             return req.__shellNext();
         }
@@ -719,7 +705,8 @@ function buildEmbedProxyFor(target) {
                     res.end();
                     return;
                 }
-                if (shouldFallBack(status, req.__shellUrl ?? req.url ?? '')) {
+                // A local build may supply both the document and its hashed assets.
+                if ((hasLocalShell && status === 404) || shouldFallBack(status, req.__shellUrl ?? req.url ?? '')) {
                     proxyRes.resume();
                     fallBack(req, res, `upstream answered ${status}`);
                     return;
@@ -737,7 +724,7 @@ function buildEmbedProxyFor(target) {
             },
             error: (err, req, /** @type {any} */ res) => {
                 // Retry once on a fresh socket, then fall through to the
-                // baked /public bundle rather than 502 (shell requests are
+                // local fallback rather than 502 (shell requests are
                 // all GET, so every one qualifies for the retry).
                 const fallback = () => fallBack(req, res, errMessage(err));
                 if (retryOnceOnNetworkError({ err, req, res, agent, middleware: mw, onExhausted: fallback })) {

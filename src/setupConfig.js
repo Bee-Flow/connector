@@ -37,6 +37,7 @@ const CLOUD_EMBED_URL = 'https://beeflow.nl';
  * @property {string} [embedBaseUrl]  the self-hosted web app (frontend) host that goes with apiBaseUrl (#401)
  * @property {string | null} [publicNcUrl]
  * @property {string} [savedAt]
+ * @property {string | null} [manualForm]  form at the last setup-page save, null until the first successful read
  * @property {string} [notedFormTarget]  the server the settings form named while no server was chosen
  *   (declarativeSettings.js): without effect for as long as the form names that same server
  */
@@ -71,6 +72,16 @@ function init(persistentStorage) {
     if (fs.existsSync(file)) {
         try {
             cached = JSON.parse(fs.readFileSync(file, 'utf8'));
+            // Revalidate the persisted shell separately so an invalid host
+            // can never discard the API choice or become a slim UI source.
+            if (cached?.embedBaseUrl) {
+                try {
+                    parseAllowedUrl(cached.embedBaseUrl, { label: 'Web app URL' });
+                } catch (err) {
+                    log.warn(`[setupConfig] ignoring saved web app URL: ${errMessage(err)}`);
+                    delete cached.embedBaseUrl;
+                }
+            }
         } catch (err) {
             log.warn(`[setupConfig] corrupted ${FILE_NAME}; ignoring (${errMessage(err)})`);
             cached = null;
@@ -140,12 +151,72 @@ function noteFormTarget(target) {
 }
 
 /**
- * @param {{ mode: string | undefined, apiBaseUrl: string | null | undefined, embedBaseUrl?: string | null }} choice
+ * Do two addresses name the same server? Compared the way a browser reads
+ * them: the host in any case, the default port written or not, with or
+ * without a trailing slash.
+ * @param {string} a
+ * @param {string} b
+ * @returns {boolean}
+ */
+function sameAddress(a, b) {
+    /** @param {string} value */
+    const key = (value) => {
+        try {
+            const u = new URL(value);
+            return `${u.origin}${u.pathname.replace(/\/+$/, '')}${u.search}`;
+        } catch {
+            return String(value).replace(/\/+$/, '');
+        }
+    };
+    return key(a) === key(b);
+}
+
+/**
+ * AppAPI persists the API and web fields independently. A web address
+ * already paired with another API is not consent to use it on a new one.
+ * @param {string} apiBaseUrl
+ * @param {string | undefined} webUrl
+ */
+function reusesWebApp(apiBaseUrl, webUrl) {
+    return !!(webUrl && cached?.apiBaseUrl && cached.embedBaseUrl
+        && !sameAddress(cached.apiBaseUrl, apiBaseUrl)
+        && sameAddress(cached.embedBaseUrl, webUrl));
+}
+
+/**
+ * A setup-page save supersedes the last settings form, also across restarts.
+ * If no read succeeded yet, note the first one. Keep that baseline until
+ * a choice is saved. The two form fields can arrive in separate polls.
+ * @param {string} form
+ * @param {string | null} target
+ * @param {string | undefined} webUrl
+ */
+function preservesManualChoice(form, target, webUrl) {
+    if (!cached || cached.manualForm === undefined) return false;
+    if (cached.manualForm === null) {
+        _write({ ...cached, manualForm: form });
+        return true;
+    }
+    if (cached.manualForm === form) return true;
+    if (!target || !webUrl || !cached.manualForm) return false;
+    // The setup page may have replaced X with Y while AppAPI still holds
+    // A + X. Editing only A must not implicitly pair the new server with X.
+    try {
+        const [, previousApi, previousWeb] = JSON.parse(cached.manualForm);
+        return !!(previousApi && previousWeb && !sameAddress(previousApi, target)
+            && sameAddress(previousWeb, webUrl));
+    } catch {
+        return true;
+    }
+}
+
+/**
+ * @param {{ mode: string | undefined, apiBaseUrl: string | null | undefined, embedBaseUrl?: string | null, manualForm?: string | null }} choice
  *   embedBaseUrl: the web app (frontend) host of a self-hosted server, where the
  *   embedded app's shell is loaded from. Optional; ignored for Cloud.
  * @returns {SetupConfig & { mode: string, apiBaseUrl: string }}
  */
-function save({ mode, apiBaseUrl, embedBaseUrl }) {
+function save({ mode, apiBaseUrl, embedBaseUrl, manualForm }) {
     if (!mode || !VALID_MODES.includes(mode)) {
         throw new Error(`invalid mode "${mode}" (allowed: ${VALID_MODES.join(', ')})`);
     }
@@ -168,6 +239,7 @@ function save({ mode, apiBaseUrl, embedBaseUrl }) {
         apiBaseUrl: url,
         savedAt: new Date().toISOString(),
     };
+    if (manualForm !== undefined) next.manualForm = manualForm; else delete next.manualForm;
     if (web) next.embedBaseUrl = web; else delete next.embedBaseUrl;
     return _write(next);
 }
@@ -187,6 +259,7 @@ function restoreApiChoice(prev) {
         delete next.mode;
         delete next.apiBaseUrl;
     }
+    if (prev?.manualForm !== undefined) next.manualForm = prev.manualForm; else delete next.manualForm;
     if (prev?.apiBaseUrl && prev.embedBaseUrl) next.embedBaseUrl = prev.embedBaseUrl;
     else delete next.embedBaseUrl;
     next.savedAt = new Date().toISOString();
@@ -235,4 +308,4 @@ function chosenApiBaseUrl() {
     return null;
 }
 
-module.exports = { init, get, save, restoreApiChoice, notedFormTarget, noteFormTarget, savePublicNcUrl, clear, chosenApiBaseUrl, chosenPublicNcUrl, CLOUD_URL, CLOUD_EMBED_URL, VALID_MODES };
+module.exports = { init, get, save, sameAddress, reusesWebApp, preservesManualChoice, restoreApiChoice, notedFormTarget, noteFormTarget, savePublicNcUrl, clear, chosenApiBaseUrl, chosenPublicNcUrl, CLOUD_URL, CLOUD_EMBED_URL, VALID_MODES };

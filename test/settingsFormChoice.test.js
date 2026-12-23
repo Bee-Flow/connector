@@ -597,3 +597,91 @@ test('the note about the form is written about the moment it is written: after a
         world.restore();
     }
 });
+
+test('empty or invalid form values leave the web app selected in setup intact across restarts', async t => {
+    const web = 'https://web.example';
+    start({ 'setup-config.json': { mode: 'self-hosted', apiBaseUrl: OWN, embedBaseUrl: web } });
+    const form = { values: OWN_FORM };
+    const world = worldWith({}, form);
+    t.after(() => world.restore());
+    for (const value of [undefined, '', '  ', {}, 'invalid', 'http://169.254.169.254']) {
+        form.values = value === undefined ? OWN_FORM : [...OWN_FORM, { configkey: 'web_app_url', configvalue: value }];
+        restart();
+        await poll();
+        assert.equal(require('../src/embedTarget').shellBaseUrl(), web);
+        assert.equal(setupConfig.init(storage).embedBaseUrl, web);
+    }
+    assert.deepEqual(outsideNextcloud(world), []);
+});
+
+test('a slim image waits for a complete self-hosted web app choice before switching servers', async t => {
+    start({ 'setup-config.json': { mode: 'cloud', apiBaseUrl: CLOUD } });
+    const form = { values: OWN_FORM };
+    const world = worldWith({ [OWN]: BINDS('new-key') }, form);
+    t.after(() => world.restore());
+    t.mock.method(require('../src/shellFallback'), 'hasLocalShell', () => false);
+    const previous = config.slimImage;
+    config.slimImage = true;
+    t.after(() => { config.slimImage = previous; });
+    await poll();
+    assert.equal(config.apiBaseUrl, CLOUD);
+    assert.deepEqual(outsideNextcloud(world), []);
+    const web = 'https://web.example';
+    form.values = [...OWN_FORM, { configkey: 'web_app_url', configvalue: web }];
+    await poll();
+    assert.equal(config.apiBaseUrl, OWN);
+    assert.equal(require('../src/embedTarget').shellBaseUrl(), web);
+});
+
+test('a setup-page edit takes precedence over a stale web app field until the administrator changes it', async t => {
+    start({
+        'setup-config.json': { mode: 'self-hosted', apiBaseUrl: OWN, embedBaseUrl: 'https://app.bee-flow.example' },
+        'tenant-key.json': { tenantKey: 'own-key', organizationId: 'org-own', ncInstanceId: 'inst-1', boundApiBaseUrl: OWN },
+    });
+    const form = { values: OWN_FORM_WITH_WEB };
+    const { postAsAdmin } = require('./support/setupRequests');
+    const setup = require('../src/setup');
+    const world = worldWith({}, form);
+    t.after(() => world.restore());
+    await bootstrap.bootstrapIfNeeded();
+    await poll();
+    const choice = { mode: 'self-hosted', apiBaseUrl: OWN, embedBaseUrl: 'https://new-web.example' };
+    const result = await postAsAdmin(setup, '/setup', choice);
+    assert.equal(result.status, 200);
+    restart();
+    await bootstrap.bootstrapIfNeeded();
+    await poll();
+    assert.equal(setupConfig.get().embedBaseUrl, choice.embedBaseUrl);
+    form.values = [...OWN_FORM, { configkey: 'web_app_url', configvalue: 'https://next-web.example' }];
+    await poll();
+    assert.equal(setupConfig.get().embedBaseUrl, 'https://next-web.example');
+    assert.equal(config.tenantKey, 'own-key');
+});
+
+test('changing only the API in AppAPI never carries over the web app superseded in setup', async t => {
+    const other = 'https://other.example';
+    start({
+        'setup-config.json': { mode: 'self-hosted', apiBaseUrl: OWN, embedBaseUrl: 'https://app.bee-flow.example' },
+        'tenant-key.json': { tenantKey: 'own-key', organizationId: 'org-own', ncInstanceId: 'inst-1', boundApiBaseUrl: OWN },
+    });
+    const form = { values: OWN_FORM_WITH_WEB };
+    const world = worldWith({ [other]: BINDS('other-key') }, form);
+    t.after(() => world.restore());
+    await bootstrap.bootstrapIfNeeded();
+    await poll();
+    const choice = { mode: 'self-hosted', apiBaseUrl: OWN, embedBaseUrl: 'https://new-web.example' };
+    const { postAsAdmin } = require('./support/setupRequests');
+    assert.equal((await postAsAdmin(require('../src/setup'), '/setup', choice)).status, 200);
+    form.values = OWN_FORM_WITH_WEB.map(row => row.configkey === 'api_base_url' ? { ...row, configvalue: other } : row);
+    await poll();
+    restart();
+    await bootstrap.bootstrapIfNeeded();
+    await poll();
+    assert.equal(config.apiBaseUrl, OWN);
+    assert.equal(setupConfig.get().embedBaseUrl, choice.embedBaseUrl);
+    assert.equal(world.count(c => c.url.startsWith(other)), 0);
+    form.values = form.values.map(row => row.configkey === 'web_app_url' ? { ...row, configvalue: 'https://other-web.example' } : row);
+    await poll();
+    assert.equal(config.apiBaseUrl, other);
+    assert.equal(setupConfig.get().embedBaseUrl, 'https://other-web.example');
+});

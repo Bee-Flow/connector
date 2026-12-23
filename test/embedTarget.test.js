@@ -115,7 +115,7 @@ test('a /setup switch to self-hosted with a web app URL loads the shell from tha
     assert.deepEqual(host.seen, ['/embed/index.html'], 'the shell request reached the chosen web app host');
 });
 
-test('self-hosted without a web app URL serves the baked shell, never beeflow.nl', async (t) => {
+test('self-hosted without a web app URL serves the local fallback, never beeflow.nl', async (t) => {
     onCloud();
     const world = selfHostedBootstraps(t);
 
@@ -200,9 +200,9 @@ test('BEEFLOW_EMBED_BASE_URL naming another host stays the admin lock', () => {
 });
 
 // No Bee Flow server chosen: there is no shell host either. The shell is the
-// copy baked into the image, and no request goes to any frontend host, not
+// local copy, and no request goes to any frontend host, not
 // even the one BEEFLOW_EMBED_BASE_URL locks.
-test('no server chosen: the baked shell, and no shell host is contacted, also with the embed lock', async (t) => {
+test('no server chosen: the local fallback, and no shell host is contacted, also with the embed lock', async (t) => {
     const host = await shellHost();
     let connections = 0;
     host.srv.on('connection', () => { connections += 1; });
@@ -233,4 +233,34 @@ test('no server chosen: the baked shell, and no shell host is contacted, also wi
     }
     assert.deepEqual(host.seen, []);
     assert.equal(connections, 0, 'the frontend host got no connection at all');
+});
+
+test('slim requires a matching web app before self-hosted setup or boot', async t => {
+    onCloud();
+    const world = selfHostedBootstraps(t);
+    t.mock.method(require('../src/shellFallback'), 'hasLocalShell', () => false);
+    const previous = config.slimImage;
+    config.slimImage = true;
+    t.after(() => { config.slimImage = previous; });
+    const { checkShellAtBoot } = require('../src/embedTarget');
+    assert.doesNotThrow(checkShellAtBoot, 'Cloud has its own shell');
+    const result = await postSetup({ mode: 'self-hosted', apiBaseUrl: SELF });
+    assert.equal(result.status, 400);
+    assert.equal(result.body.code, 'missing_web_url');
+    assert.equal(config.tenantKey, 'cloud-key');
+    assert.deepEqual(world.calls, []);
+
+    config.apiBaseUrl = null;
+    assert.doesNotThrow(checkShellAtBoot, 'allow first-run setup');
+    config.apiBaseUrl = SELF;
+    assert.throws(checkShellAtBoot, /slim connector needs/);
+    fs.writeFileSync(path.join(storage, 'setup-config.json'), JSON.stringify({
+        mode: 'self-hosted', apiBaseUrl: SELF, embedBaseUrl: 'http://169.254.169.254',
+    }));
+    assert.equal(setupConfig.init(storage).apiBaseUrl, SELF);
+    assert.throws(checkShellAtBoot, /slim connector needs/);
+    setupConfig.save({ mode: 'self-hosted', apiBaseUrl: SELF, embedBaseUrl: 'https://web.test' });
+    assert.doesNotThrow(checkShellAtBoot);
+    config.apiBaseUrl = 'https://different.test';
+    assert.throws(checkShellAtBoot, /slim connector needs/);
 });

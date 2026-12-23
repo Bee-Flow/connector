@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 The Nextcloud App Store reads the entry whose heading matches `<version>` in `appinfo/info.xml`.
 
+## [Unreleased]
+
+### Changed
+
+- The standard image retains the bundled web app for offline and API-only upgrades. An optional `--build-arg BEEFLOW_SLIM_IMAGE=1` build uses a configured web app or a read-only mount. A missing interface now shows a retry page.
+- A blank or invalid Nextcloud settings field preserves the web app URL for the same server across restarts. Editing the URL in setup keeps the existing organisation binding.
+
 ## [2.1.1] - 2026-12-16
 
 ### Changed

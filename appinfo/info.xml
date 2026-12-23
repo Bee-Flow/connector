@@ -161,7 +161,7 @@ Documentatie (Engels): [Connector documentation](https://github.com/Bee-Flow/Bee
             <variable>
                 <name>BEEFLOW_EMBED_BASE_URL</name>
                 <display-name>Bee Flow web app host (optional, advanced)</display-name>
-                <description>Leave empty in almost all cases. The embedded Bee Flow app then follows the server that is chosen: with Bee Flow Cloud it comes from Cloud's web app, and with a self-hosted server from the web app URL entered next to the server address (on the setup page or under Settings → Artificial Intelligence), or from the copy built into the connector when that is left empty. Set this only to force one web app host whatever server is chosen. Nothing is loaded from it before a server is chosen.</description>
+                <description>Leave empty to follow the selected server. Cloud uses its own web app. Self-hosted servers use their saved web app URL or the local copy in the standard image. An empty field under Settings → Artificial Intelligence keeps the current web app for that server. Clear the URL on the connector setup page to return to the local copy. The slim image needs a URL or a mounted copy. Set this install-time option to fix one web app host for every server. Nothing is loaded before a server is chosen.</description>
             </variable>
             <variable>
                 <name>BEEFLOW_NC_PUBLIC_URL</name>

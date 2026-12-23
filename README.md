@@ -170,6 +170,22 @@ docker build -t ghcr.io/bee-flow/connector:dev .
 
 The Dockerfile builds Agent Hub from [Bee-Flow/Bee-Flow](https://github.com/Bee-Flow/Bee-Flow). Releases record the exact connector source commit in `BEEFLOW_SOURCE_COMMIT` and use it for the built-in frontend. A local checkout without that file can pass `--build-arg BEEFLOW_SOURCE_REF=<published-commit>`.
 
+The standard image keeps a local copy of the interface. An API-only self-hosted installation can upgrade without adding a web app URL or mounting files. If you enter a trusted web app URL, the connector requests its `/embed/` build first. When that service fails, the local copy remains available. A self-hosted installation never falls back to Cloud.
+
+In Nextcloud administration an empty or invalid web app URL leaves the saved URL for the same server in place, even after restart. To switch back to the local copy, clear the URL on the connector setup page and save. A setup-page save takes precedence over unchanged form values across restarts. Changing only the web app URL keeps the current organisation, key and any pending verification or approval.
+
+When switching servers, check the API and web app addresses together. The connector setup page asks you to confirm a remote web app for a new self-hosted server. The Nextcloud settings form cannot confirm reuse of the previous web app. It keeps the old connection until you change the web app URL, clear it to use the standard image, or confirm the pair on the connector setup page. An install-time web app lock still takes precedence.
+
+### Optional slim image
+
+```bash
+docker build --build-arg BEEFLOW_SLIM_IMAGE=1 -t bee-flow-connector:slim .
+```
+
+BuildKit skips the Agent Hub fetch and build for this variant. Use it only with a trusted source for the interface. Cloud provides its own web app. For self-hosting, configure the matching web app URL in setup, or mount its published static embed build read-only at `/app/public` with a readable `index.html` at the root. When locking the API at registration, also set `BEEFLOW_EMBED_BASE_URL` there or supply the mount.
+
+The slim image can start unconfigured for first-run setup. It refuses to start with a selected self-hosted server and no interface source. If that happens, use the standard image again or supply the missing source. The connector checks URL syntax and the local entry point without contacting the web app at startup. If the interface becomes unavailable, users see a retry page.
+
 ## Tests
 
 ```bash

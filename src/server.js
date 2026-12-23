@@ -4,7 +4,7 @@
  * Wires together:
  *   1. /heartbeat /init /enabled — ExApp lifecycle (unauthenticated heartbeat)
  *   2. /api/* — authenticated forward proxy to the Bee Flow SaaS
- *   3. /* — static React SPA served from /public
+ *   3. /* — workspace from the selected web app
  *
  * Auth middleware sits between (1) and (2). /heartbeat is exempted inside
  * the middleware itself, so the order of registration here is just:
@@ -25,6 +25,7 @@ const setupConfig = require('./setupConfig');
 // chooses one (serverChoice.js).
 const stored = setupConfig.init(config.persistentStorage);
 serverChoice.applyAtBoot(config, stored);
+require('./embedTarget').checkShellAtBoot();
 
 const { appApiAuthMiddleware } = require('./auth');
 const { securityHeaders, rejectCrossSiteWrites } = require('./security');
@@ -32,7 +33,7 @@ const { registerLifecycle } = require('./heartbeat');
 const { buildApiProxy, buildEmbedProxy, isSpaShellPath, RUNTIME_SETTINGS_PATH } = require('./proxy');
 const log = require('./log');
 const { errMessage, withoutFinalStop } = require('./errors');
-const { withNonceRoom } = require('./htmlPadding');
+const { shellFallback, hasLocalShell, publicDir } = require('./shellFallback');
 
 // Apply the Nextcloud TLS posture decided at boot (scripts/ncTlsTrust.js) BEFORE
 // any NC-bound fetch runs. No-op when the NC cert is publicly trusted; otherwise
@@ -324,48 +325,14 @@ const studioAppMenus = require('./studioAppMenus');
 studioAppMenus.registerRoutes(app);
 studioAppMenus.startPolling();
 
-// The SPA bundle baked into /public at container build time (see Dockerfile).
-// As of the embed-proxy change this is the OFFLINE FALLBACK only — the primary
-// path proxies the shell from the cloud `/embed/` build (below), so a frontend
-// deploy reaches the embedded view without a connector release.
-const publicDir = path.join(__dirname, '..', 'public');
-
-// Bee Flow icon for the Nextcloud top-menu entry. Shipped as a verbatim
-// public asset (agent-hub/public/app-icon.svg) so it lands at the bundle
-// root with a stable name — the SPA's own logo lives in src/assets/ and
-// is import-hashed by Vite. Keeping the two copies separate stops SPA
-// developers from accidentally referencing the public path as a string
-// literal (which would 404 inside the NC iframe).
-app.get('/img/app.svg', (_req, res) => {
-    const logoPath = path.join(publicDir, 'app-icon.svg');
-    fs.access(logoPath, fs.constants.R_OK, (err) => {
-        if (err) {
-            // Fallback to an inline shield if the bundled logo is missing
-            // (shouldn't happen with a normal build, but keeps the navbar
-            // icon non-blank rather than 404).
-            res.type('image/svg+xml').send(
-                '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor">' +
-                '<path d="M12 2L3 7v6c0 5 3.8 9.7 9 11 5.2-1.3 9-6 9-11V7l-9-5zm0 4l6 3v4c0 3.3-2.5 6.6-6 7.5-3.5-.9-6-4.2-6-7.5V9l6-3z"/>' +
-                '</svg>'
-            );
-            return;
-        }
-        res.type('image/svg+xml');
-        fs.createReadStream(logoPath).pipe(res);
+for (const name of ['app.svg', 'app-dark.svg']) {
+    app.get('/img/' + name, (_req, res) => {
+        res.sendFile(path.join(__dirname, '..', 'img', name));
     });
-});
-// SPA SHELL → proxy to the cloud `/embed/` build (always-fresh), with the
-// baked /public as fallback. SPA_SHELL is the bundle subset of the connector-
-// owned paths; the connector-LOCAL routes (/setup, /js/embed, /img/app.svg)
-// were already handled above, so they never reach here. Client-side routes
-// (e.g. /agents) are NOT in SPA_SHELL and stay proxied to the SaaS API by the
-// gate above — unchanged. On embed-proxy error the handler invokes the
-// stashed req.__shellNext, falling through to express.static(/public) and the
-// baked index.html catch-all below.
-//
-// Edge: if the cloud flaps mid-page-load (index.html from cloud, a later asset
-// falls back to a different baked hash → 404), a reload recovers.
-const embedProxy = buildEmbedProxy();
+}
+
+// Keep all local routes ahead of the proxy. Its failure path resumes here.
+const embedProxy = buildEmbedProxy(hasLocalShell());
 app.use((req, res, next) => {
     if (req.method !== 'GET' && req.method !== 'HEAD') return next();
     if (!isSpaShellPath(req.url)) return next();
@@ -373,39 +340,13 @@ app.use((req, res, next) => {
     return embedProxy(req, res, next);
 });
 // The web app's runtime settings script, when the shell host above has none
-// (the copy built into this image, or a web app that does not publish one): an
+// (for instance, a web app that does not publish one): an
 // empty script, which the web app reads as "no runtime settings".
 app.get(RUNTIME_SETTINGS_PATH, (_req, res) => {
     res.set('Cache-Control', 'no-store, no-cache, must-revalidate');
     res.type('application/javascript').send('/* no runtime settings */\n');
 });
-const indexHtmlPath = path.join(publicDir, 'index.html');
-// The shell baked into this image, asked for as `/index.html` (the path the
-// Nextcloud top bar frames on a manual-install daemon): sent with room for the
-// nonce Nextcloud adds to its script tags, see htmlPadding.js.
-app.get('/index.html', (_req, res, next) => {
-    fs.readFile(indexHtmlPath, 'utf8', (err, html) => {
-        if (err) return next();
-        res.set('Cache-Control', 'no-store, no-cache, must-revalidate, max-age=0');
-        res.type('html').send(withNonceRoom(html));
-    });
-});
-app.use(express.static(publicDir, { index: false, fallthrough: true }));
-
-// SPA is built with --base and VITE_API_URL pointing at the NC proxy path,
-// so all asset URLs (in index.html) and runtime API calls
-// (`${API_BASE}/auth/...`) already include the proxy prefix. No HTML
-// rewriting needed — just serve index.html for client-side routes.
-//
-// Force no-store on index.html: it carries the hashed asset reference,
-// so a stale copy in browser/NC-proxy disk cache pins users to an old
-// SPA bundle. Hashed assets under /assets/ keep their long-cache.
-app.get('/{*splat}', (_req, res) => {
-    res.set('Cache-Control', 'no-store, no-cache, must-revalidate, max-age=0');
-    res.set('Pragma', 'no-cache');
-    res.set('Expires', '0');
-    res.sendFile(indexHtmlPath);
-});
+app.use(shellFallback(publicDir));
 
 // A handler that threw: a plain 500, the detail in the log only.
 app.use(require('./httpGuards').terminalErrorHandler);

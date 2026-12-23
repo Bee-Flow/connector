@@ -33,7 +33,8 @@ const auth = require('./auth');
 const rateLimit = require('./rateLimit');
 const { assertAllowedUrl, parseAllowedUrl } = require('./remoteHost');
 const { ncTlsMode, pinStore } = require('./ncTls'); // NC TLS posture for diagnostics, and its pins
-const { shellBaseUrl } = require('./embedTarget');
+const { shellBaseUrl, needsWebUrl } = require('./embedTarget');
+const { hasLocalShell } = require('./shellFallback');
 const ncProxy = require('./ncProxy');
 const webhookListeners = require('./webhookListeners'); // push-trigger state for diagnostics
 const automationEventsWebhook = require('./automationEventsWebhook');
@@ -60,7 +61,7 @@ const router = express.Router();
  * The JSON body of a setup request. Every field is optional text the admin typed (or nothing at
  * all, when the body did not parse), so a route reads one and checks it before use.
  * @param {import('express').Request} req
- * @returns {{ mode?: string, apiBaseUrl?: string, embedBaseUrl?: string | null, publicNcUrl?: string, pairingCode?: string, code?: string, spki?: string }}
+ * @returns {{ mode?: string, apiBaseUrl?: string, embedBaseUrl?: string | null, confirmWebApp?: { api: string, web: string }, publicNcUrl?: string, pairingCode?: string, code?: string, spki?: string }}
  */
 function bodyOf(req) {
     return req.body || {};
@@ -330,8 +331,11 @@ router.get('/status', firstRunStatusForNonAdmin, requireNcAdmin, (req, res) => {
             internalNcUrl: config.nextcloudUrl,
         },
         // Where the embedded app's shell comes from right now (null: the
-        // shell baked into the connector image), see embedTarget.js.
+        // optional local shell), see embedTarget.js.
         embed: {
+            local: hasLocalShell(),
+            lockedUrl: config.embedBaseUrlLocked ? config.embedBaseUrl : null,
+            cloudUrl: setupConfig.CLOUD_EMBED_URL,
             envOverridden: config.embedBaseUrlLocked,
             chosen: stored?.embedBaseUrl || null,
             active: shellBaseUrl(),
@@ -581,6 +585,29 @@ router.post('/', requireNcAdmin, limits.rebind, express.json(), async (req, res)
         }
     }
 
+    // Older clients may omit the field. Only a deliberate empty string
+    // switches a connected installation back to the local shell.
+    const stored = setupConfig.get();
+    const sameServer = !!(config.apiBaseUrl && apiBaseUrl && setupConfig.sameAddress(config.apiBaseUrl, apiBaseUrl));
+    const selectedWebUrl = sameServer && stored?.apiBaseUrl === config.apiBaseUrl && typeof embedBaseUrl !== 'string'
+        ? stored?.embedBaseUrl : webUrl;
+    // Confirmation belongs to these two exact inputs only. An old checkbox
+    // or a request for a different server cannot authorise this pairing.
+    const confirmation = bodyOf(req).confirmWebApp;
+    if (apiBaseUrl && setupConfig.reusesWebApp(apiBaseUrl, selectedWebUrl)
+        && (confirmation?.api !== apiBaseUrl || confirmation?.web !== selectedWebUrl)) {
+        return res.status(409).json({
+            ok: false, code: 'web_app_confirmation_required',
+            error: 'Confirm the web app and server addresses together on the connector setup page.',
+        });
+    }
+    if (!selectedWebUrl && needsWebUrl(String(apiBaseUrl))) {
+        return res.status(400).json({
+            ok: false, code: 'missing_web_url',
+            error: 'Enter the web app URL or mount the static web app at /app/public in the slim connector.',
+        });
+    }
+
     const firstChoice = !config.apiBaseUrl;
     /** @type {import('./serverProbe').ProbeResult | null} */
     let probeRes = null;
@@ -592,14 +619,26 @@ router.post('/', requireNcAdmin, limits.rebind, express.json(), async (req, res)
         }
     }
 
+    // Editing the shell of a connected server must not replace its key,
+    // organisation or pending work. A pairing code explicitly requests a bind.
+    const pending = bootstrap.getPendingState()?.status;
+    const keepBinding = sameServer && !pairingCode &&
+        (!!config.tenantKey || pending === 'awaiting_email_verification' || pending === 'pending');
     const previousChoice = setupConfig.get();
     let saved;
     try {
-        saved = setupConfig.save({ mode, apiBaseUrl, embedBaseUrl: webUrl || null });
+        saved = setupConfig.save({
+            mode, apiBaseUrl: keepBinding ? config.apiBaseUrl : apiBaseUrl, embedBaseUrl: selectedWebUrl || null,
+            manualForm: require('./declarativeSettings').lastReadForm(),
+        });
     } catch (err) {
         return res.status(400).json({ error: errMessage(err) });
     }
     const startedAt = new Date().toISOString();
+
+    if (keepBinding) {
+        return res.json({ saved, probe: null, probeError: null, firstChoice, startedAt, restartRequired: false });
+    }
 
     // Switch the live process (the API proxy reads config.apiBaseUrl per
     // request) and bootstrap against the chosen server in the background, so

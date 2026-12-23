@@ -2,6 +2,10 @@
 #
 # Bee Flow Nextcloud connector — Docker image.
 #
+# BuildKit only evaluates the selected web stage. Keep the standard
+# runtime and its HaRP privilege drop identical for both builds.
+ARG BEEFLOW_SLIM_IMAGE=0
+
 # The public connector mirror records the Bee Flow commit it came from.
 # Local builds from the source tree can pass BEEFLOW_SOURCE_REF explicitly.
 
@@ -30,6 +34,11 @@ COPY --from=frontend-source /source/tsconfig.base.json /source/tsconfig.base.jso
 ARG APP_ID=bee_flow
 ENV VITE_API_URL=/index.php/apps/app_api/proxy/${APP_ID}
 RUN npm run build -- --base="${VITE_API_URL}/"
+
+FROM spa-build AS web-0
+FROM scratch AS web-1
+WORKDIR /source/agent-hub/dist
+FROM web-${BEEFLOW_SLIM_IMAGE} AS web-content
 
 # Rebuild the HaRP-compatible 0.61.1 client with patched dependencies.
 # The source commit and module versions are fixed; the wire protocol stays 0.61.1.
@@ -76,7 +85,14 @@ COPY appinfo ./appinfo
 # replies, Assistant task errors). Nextcloud gets the same folder from the App
 # Store tarball for the menu labels and the settings form.
 COPY l10n ./l10n
-COPY --from=spa-build /source/agent-hub/dist ./public
+COPY img/app.svg img/app-dark.svg ./img/
+COPY --from=web-content /source/agent-hub/dist ./public
+ARG BEEFLOW_SLIM_IMAGE
+ENV BEEFLOW_SLIM_IMAGE=${BEEFLOW_SLIM_IMAGE}
+# A restrictive checkout umask must not prevent the unprivileged process
+# from reading packaged code, translations or static assets.
+RUN chmod -R a+rX ./src ./appinfo ./l10n ./img ./public \
+    && case "$BEEFLOW_SLIM_IMAGE" in 0) test -s ./public/index.html ;; 1) test ! -f ./public/index.html ;; *) exit 1 ;; esac
 
 # HaRP integration: install the runtime deps. ca-certificates is needed for
 # update-ca-certificates (harp-start.sh folds any CA HaRP drops into the trust

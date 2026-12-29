@@ -59,10 +59,11 @@ test('the description of the server variable names the word that selects Bee Flo
     assert.match(description, new RegExp(`the word ${CLOUD_KEYWORD}\\b`));
 });
 
-test('the manifest and the package carry the same version', () => {
+test('AppAPI installs the image that matches the manifest and package version', () => {
     const xml = fs.readFileSync(INFO_XML, 'utf8');
     const version = (xml.match(/<version>([^<]+)<\/version>/) || [])[1];
     assert.match(String(version), /^\d+\.\d+\.\d+$/);
+    assert.equal(xml.match(/<image-tag>([^<]+)<\/image-tag>/)?.[1], version);
     assert.equal(require('../package.json').version, version);
     const lock = require('../package-lock.json');
     assert.equal(lock.version, version);

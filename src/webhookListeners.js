@@ -70,7 +70,7 @@ const WEBHOOKS_API = '/ocs/v2.php/apps/webhook_listeners/api/v1/webhooks';
 
 // Path the connector exposes for deliveries, and the uri of every row (see
 // hookUri). The shared secret in `authData` is what authenticates a delivery.
-// The path stays declared PUBLIC in appinfo/info.xml (`^/?hooks/.*`): a row
+// The path stays declared PUBLIC in appinfo/info.xml: a row
 // with an absolute address is called by Nextcloud's background job over the
 // proxy route with no user session, until the next registration pass has
 // rewritten it.

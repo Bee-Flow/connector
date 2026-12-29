@@ -78,7 +78,7 @@ Er wordt niets in bulk geëxporteerd, en standaard wordt niets gekopieerd, gespi
 
 Documentatie (Engels): [Connector documentation](https://github.com/Bee-Flow/Bee-Flow/blob/main/docs/docs/connector/index.md). Vragen: **info@beeflow.nl**.
         ]]></description>
-    <version>2.1.1</version>
+    <version>2.1.2</version>
     <licence>AGPL-3.0-or-later</licence>
     <author mail="tomkooy@beeflow.nl" homepage="https://beeflow.nl/">Bee Flow B.V.</author>
     <namespace>BeeFlow</namespace>
@@ -144,7 +144,7 @@ Documentatie (Engels): [Connector documentation](https://github.com/Bee-Flow/Bee
         <docker-install>
             <registry>ghcr.io</registry>
             <image>bee-flow/connector</image>
-            <image-tag>latest</image-tag>
+            <image-tag>2.1.2</image-tag>
         </docker-install>
         <environment-variables>
             <variable>
@@ -161,7 +161,7 @@ Documentatie (Engels): [Connector documentation](https://github.com/Bee-Flow/Bee
             <variable>
                 <name>BEEFLOW_EMBED_BASE_URL</name>
                 <display-name>Bee Flow web app host (optional, advanced)</display-name>
-                <description>Leave empty in almost all cases. The embedded Bee Flow app then follows the server that is chosen: with Bee Flow Cloud it comes from Cloud's web app, and with a self-hosted server from the web app URL entered next to the server address (on the setup page or under Settings → Artificial Intelligence), or from the copy built into the connector when that is left empty. Set this only to force one web app host whatever server is chosen. Nothing is loaded from it before a server is chosen.</description>
+                <description>Leave empty to follow the selected server. Cloud uses its own web app. Self-hosted servers use their saved web app URL or the local copy in the standard image. An empty field under Settings → Artificial Intelligence keeps the current web app for that server. Clear the URL on the connector setup page to return to the local copy. The slim image needs a URL or a mounted copy. Set this install-time option to fix one web app host for every server. Nothing is loaded before a server is chosen.</description>
             </variable>
             <variable>
                 <name>BEEFLOW_NC_PUBLIC_URL</name>
@@ -256,8 +256,10 @@ Documentatie (Engels): [Connector documentation](https://github.com/Bee-Flow/Bee
               ^webhook/nc-events              → legacy user/group sync bridge (AppAPI's
                                                 events_listener API is gone; nothing
                                                 delivers here today)
-              ^hooks/nextcloud, ^hooks/talk   → webhook_listeners and Talk bot deliveries
-              ^hooks/studio-menus             → Bee Flow push: "re-sync the app menu now" (HMAC)
+              ^hooks/nextcloud                → webhook_listeners (hook secret)
+              ^hooks/talk                     → internal AppAPI Talk delivery only
+              ^hooks/studio-menus             → Bee Flow menu sync (HMAC)
+              ^hooks/windmill-inventory       → Bee Flow import inventory (HMAC)
               ^nc/                            → reverse proxy back to NC (HMAC)
         -->
         <routes>
@@ -322,7 +324,13 @@ Documentatie (Engels): [Connector documentation](https://github.com/Bee-Flow/Bee
                  address would take out file access and user sync for the
                  whole tenant. That route is already HMAC-signed, timestamped
                  and rate-limited on failures in src/ncProxy.js. -->
-            <route><url>^/?hooks\/.*</url><verb>POST</verb><access_level>PUBLIC</access_level><bruteforce_protection>[401, 403]</bruteforce_protection></route>
+            <route><url>^/?hooks\/nextcloud$</url><verb>POST</verb><access_level>PUBLIC</access_level><bruteforce_protection>[401, 403]</bruteforce_protection></route>
+            <route><url>^/?hooks\/(studio-menus|windmill-inventory)$</url><verb>POST</verb><access_level>PUBLIC</access_level><bruteforce_protection>[401, 403]</bruteforce_protection></route>
+
+            <!-- TalkBotController verifies Talk's signature and delivers directly
+                 through requestToExApp. The browser proxy must require a session
+                 here. The connector rejects every user context, including admins. -->
+            <route><url>^/?hooks\/talk/?$</url><verb>POST</verb><access_level>ADMIN</access_level></route>
 
             <!-- Legacy internal webhook bridge (user/group sync). Nothing
                  subscribes to it today: Nextcloud's User/Group events are not

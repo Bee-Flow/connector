@@ -164,6 +164,10 @@ function registerLifecycle(app) {
     app.post('/init', (req, res) => {
         if (refuseUntrustedLifecycle(req, res, 'init')) return;
 
+        // Only AppAPI's install/update calls this route. Ordinary boot also
+        // runs runInitInBackground(), without refreshing the proxy rules.
+        void require('./talkDeliveryAuth').recordTalkInit(req);
+
         // Spec compliance: respond fast, run setup in the background.
         res.json({ status: 'ok' });
 

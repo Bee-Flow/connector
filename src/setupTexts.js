@@ -17,6 +17,8 @@ const SETUP_TEXTS = {
     consent: 'When you connect, the names and e-mail addresses of this Nextcloud\'s administrators, its address, '
         + 'instance id and version are sent to {host}, an organisation is created there, and users and groups are '
         + 'synchronised afterwards. Nothing is sent before you press Connect.',
+    webSource: 'The web app will load from {host}.',
+    confirmWebApp: 'Allow the web app at {web} to access data on the new server at {api}?',
     selfHostingLink: 'How to run Bee Flow on your own server',
     literalCloudEnv: 'The install-time value BEEFLOW_API_BASE_URL holds the address https://server.beeflow.nl. '
         + 'That address there is not a choice. Choose Bee Flow Cloud below, or use the word cloud as the '

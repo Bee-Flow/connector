@@ -127,6 +127,7 @@ const envPublicNcUrl = usablePublicNcUrl(process.env.BEEFLOW_NC_PUBLIC_URL);
  * @property {import('./serverChoice').ServerSource} serverSource  where apiBaseUrl came from at boot (serverChoice.js)
  * @property {boolean} apiBaseUrlLocked     BEEFLOW_API_BASE_URL fixes the server (the word `cloud` or a server URL): the admin's lock
  * @property {string} embedBaseUrl
+ * @property {boolean} slimImage   Only the optional slim target requires an external or mounted web app
  * @property {boolean} embedBaseUrlLocked   BEEFLOW_EMBED_BASE_URL names a host other than Cloud's frontend: the admin's lock
  * @property {string | null} pairingCode
  * @property {number} jwtTtlSeconds
@@ -197,6 +198,7 @@ const config = {
     // or the admin's env lock: which host a request really goes to follows
     // the live server choice, see embedTarget.js (#401). The baked /public
     // bundle remains the fallback.
+    slimImage: process.env.BEEFLOW_SLIM_IMAGE === '1',
     embedBaseUrl: envEmbedBaseUrl || CLOUD_EMBED_BASE_URL,
     embedBaseUrlLocked: !!envEmbedBaseUrl && envEmbedBaseUrl !== CLOUD_EMBED_BASE_URL,
 

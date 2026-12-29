@@ -14,8 +14,7 @@
  *     signed with the tenant-key HMAC that `ncProxy.verifyHmac` already checks
  *     for `/nc/*`, and the reconcile runs synchronously so the SaaS can tell the
  *     owner "reload Nextcloud to see it" only once the OCS rows really exist.
- *     The path sits under the manifest's existing PUBLIC `^/?hooks/.*` route,
- *     so no customer has to re-register the ExApp to get it.
+ *     The manifest explicitly allows this HMAC-authenticated callback.
  *   - POLL: every SYNC_INTERVAL_MS as a backstop — a SaaS that predates the
  *     push, a connector that was down when the push came, a push lost to a
  *     firewall. It only has to be "eventually", not "soon".
@@ -68,10 +67,7 @@ const { errMessage } = require('./errors');
 
 const STATE_FILE = 'studio-app-menus.json';
 const LIST_PATH = '/api/nextcloud/studio-apps';
-// Where the SaaS pushes "re-sync now". Must stay under `/hooks/` — that prefix
-// is the manifest's PUBLIC POST route, and AppAPI stores the route table at
-// registration time, so any other prefix would need every customer to
-// re-register the ExApp before the push could reach us.
+// Keep this path in the manifest's explicit list of public callbacks.
 const PUSH_HOOK_PATH = '/hooks/studio-menus';
 // Poll cadence — the backstop behind the push, not the primary path. Each tick
 // is one HTTPS GET to the SaaS and, when nothing changed, zero OCS calls.

@@ -1,12 +1,11 @@
 # Nightly connector image.
 #
-# WHY: `latest` is what an App Store install pulls (appinfo/info.xml pins
-# <image-tag>latest</image-tag>), and `latest` only moves on a tagged release.
+# WHY: App Store installs use the image tag pinned in the release manifest.
 # That leaves nothing between "unreleased main" and "everyone gets it" — so
 # work that wants real-Nextcloud exercise before it reaches customers has
 # nowhere to live. This publishes that middle channel.
 #
-# WHAT AN ADMIN INSTALLS: point AppAPI at the `nightly` tag instead of `latest`
+# WHAT AN ADMIN INSTALLS: point AppAPI at the `nightly` tag with a matching manifest
 # (Administration → AppAPI → the app's deploy options, or `occ app_api:app:register`
 # with an image override). The tag moves; pin `nightly-<connector>-<source>` for a
 # build that never changes under you.
@@ -233,7 +232,7 @@ jobs:
             echo "| dated tag | \`$IMAGE:$DATE_TAG\` |"
             echo
             echo "Install by overriding the image tag in AppAPI's deploy options —"
-            echo "an App Store install pulls \`latest\`, which only a tagged release moves."
+            echo "use the matching manifest for the connector version in this build."
             echo
             echo "> To offer this through the App Store's own nightly channel instead,"
             echo "> the packaged \`info.xml\` needs a pre-release \`<version>\` and"

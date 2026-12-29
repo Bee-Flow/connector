@@ -162,8 +162,7 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
 
       # Stitch the per-arch digests into one multi-arch manifest list, tagged
-      # :<version> and :latest. AppAPI pulls :latest (info.xml
-      # <image-tag>latest</image-tag>), so :latest MUST cover both arches.
+      # :<version> for the matching AppAPI manifest and :latest for legacy installs.
       - name: Create manifest list and push
         working-directory: /tmp/digests
         run: |

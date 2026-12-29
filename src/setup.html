@@ -400,15 +400,15 @@ PROFILES="core guard classify" ./selfhost.sh</pre>
             The address of the Bee Flow server (not the web app), with <code>https://</code> or
             <code>http://</code> in front.
         </div>
-        <label for="embedBaseUrl" class="spaced">Web app URL (optional)</label>
+        <label for="embedBaseUrl" class="spaced">Web app URL</label>
         <input type="url" id="embedBaseUrl"
                placeholder="https://app.beeflow.example.com"
                autocomplete="off"
                spellcheck="false" />
-        <div class="hint">
+        <div class="hint" id="web-hint">
             The address of your Bee Flow web app (the frontend, not the server). The app inside
             Nextcloud is then loaded from there, so it is always the same version as your server.
-            Leave empty to use the copy built into this connector. Nothing is loaded from beeflow.nl.
+            Clear this field to use the local copy. The slim image requires a web app URL unless an administrator mounted a local copy. Nothing is loaded from beeflow.nl.
         </div>
         <label for="firstPairingCode" class="spaced">Pairing code (optional)</label>
         <input type="text" id="firstPairingCode" placeholder="XXXX-XXXX"
@@ -432,6 +432,7 @@ PROFILES="core guard classify" ./selfhost.sh</pre>
 
     <div class="meta">
         <p><strong>Currently active</strong>: <code id="meta-active">…</code></p>
+        <p id="meta-web"></p>
         <p id="meta-env" style="display:none;">
             <strong>Fixed at install time</strong> —
             <code>BEEFLOW_API_BASE_URL</code> was given a value when this app was installed,
@@ -585,6 +586,9 @@ PROFILES="core guard classify" ./selfhost.sh</pre>
 
     let mode = null;
     let envLocked = false;
+    let localShell = false;
+    let lockedWebUrl = '';
+    let cloudWebUrl = '';
     // The server the connector is on now; null while none is chosen.
     let active = null;
     let cloudUrl = 'https://server.beeflow.nl';
@@ -620,13 +624,21 @@ PROFILES="core guard classify" ./selfhost.sh</pre>
         const strong = document.createElement('strong');
         strong.textContent = host;
         consent.append(before, strong, after);
+        const web = lockedWebUrl || (mode === 'self-hosted' ? inputWebUrl.value.trim() : cloudWebUrl);
+        if (web && texts.webSource) {
+            try {
+                const webHost = new URL(web).host;
+                consent.append(' ', texts.webSource.replace('{host}', () => webHost));
+            } catch (_) { /* incomplete address */ }
+        }
         consent.classList.add('show');
     }
 
     function refreshButtons() {
         const ready = mode === 'cloud' || (mode === 'self-hosted' && !!inputUrl.value.trim());
         btnTest.disabled = !ready;
-        btnSave.disabled = envLocked || !ready;
+        inputWebUrl.required = mode === 'self-hosted' && !localShell && !lockedWebUrl;
+        btnSave.disabled = envLocked || !ready || (inputWebUrl.required && !inputWebUrl.value.trim());
     }
 
     function setMode(m) {
@@ -719,11 +731,13 @@ PROFILES="core guard classify" ./selfhost.sh</pre>
         setMode(c.dataset.mode);
     }));
 
-    inputUrl.addEventListener('input', () => {
-        refreshButtons();
-        renderConsent();
-        clearStatus();
-    });
+    for (const field of [inputUrl, inputWebUrl]) {
+        field.addEventListener('input', () => {
+            refreshButtons();
+            renderConsent();
+            clearStatus();
+        });
+    }
 
     /** A failure without a name: the technical line, and what to do under it. */
     function showFailure(text, remediation) {
@@ -777,7 +791,8 @@ PROFILES="core guard classify" ./selfhost.sh</pre>
     // twenty seconds and say what happened: connected, a code was e-mailed,
     // or why it failed. Only outcomes recorded after `startedAt` (the
     // connector's clock) belong to this save.
-    async function followOutcome(savedUrl, startedAt) {
+    async function followOutcome(saved, startedAt) {
+        const savedUrl = saved.apiBaseUrl;
         const since = Date.parse(startedAt) || 0;
         for (let i = 0; i < 20; i++) {
             await new Promise(r => setTimeout(r, 1000));
@@ -788,11 +803,18 @@ PROFILES="core guard classify" ./selfhost.sh</pre>
                 d = await r.json();
             } catch (_) { continue; }
             const here = d.apiBaseUrl === savedUrl;
+            if (here) showWebApp(savedUrl === cloudUrl ? cloudWebUrl : saved.embedBaseUrl);
             const fresh = d.lastError && Date.parse(d.lastError.lastAttemptAt) >= since ? d.lastError : null;
             if (here && d.hasTenantKey) {
                 active = savedUrl;
                 metaActive.textContent = savedUrl;
                 showOutcome('ok', d.organizationName ? `Connected to ${d.organizationName}.` : 'Connected.', true, true);
+                return;
+            }
+            if (here && d.state === 'awaiting_admin_approval') {
+                active = savedUrl;
+                metaActive.textContent = savedUrl;
+                showStatusText('info', 'Waiting for administrator approval.');
                 return;
             }
             if (here && d.state === 'awaiting_email_verification') {
@@ -881,7 +903,7 @@ PROFILES="core guard classify" ./selfhost.sh</pre>
     btnSave.addEventListener('click', async () => {
         const body = mode === 'cloud'
             ? { mode: 'cloud' }
-            : { mode: 'self-hosted', apiBaseUrl: inputUrl.value.trim(), embedBaseUrl: inputWebUrl.value.trim() };
+            : { mode: 'self-hosted', apiBaseUrl: inputUrl.value.trim(), embedBaseUrl: lockedWebUrl ? undefined : inputWebUrl.value.trim() };
         if (mode === 'self-hosted') {
             const code = (inputPairingFirst.value || '').toUpperCase().trim();
             if (code && !PAIRING_RE.test(code)) {
@@ -889,6 +911,13 @@ PROFILES="core guard classify" ./selfhost.sh</pre>
                 return;
             }
             if (code) body.pairingCode = code;
+            // Bind the confirmation to the submitted pair, never to a past
+            // selection. Leave a cancelled choice untouched.
+            if (active && body.apiBaseUrl !== active && body.embedBaseUrl && !lockedWebUrl) {
+                const pair = { api: body.apiBaseUrl, web: body.embedBaseUrl };
+                if (!texts.confirmWebApp || !confirm(texts.confirmWebApp.replace(/\{(web|api)\}/g, (_, key) => pair[key]))) return;
+                body.confirmWebApp = pair;
+            }
         }
         btnSave.disabled = true;
         btnTest.disabled = true;
@@ -912,7 +941,7 @@ PROFILES="core guard classify" ./selfhost.sh</pre>
                 showStatusText('info', 'Connecting…');
             }
             inputPairingFirst.value = '';
-            await followOutcome(d.saved.apiBaseUrl, d.startedAt);
+            await followOutcome(d.saved, d.startedAt);
             renderBadge();
         } catch (e) {
             showStatusText('err', `Save failed: ${e.message}`);
@@ -921,6 +950,11 @@ PROFILES="core guard classify" ./selfhost.sh</pre>
             statusInline.textContent = '';
         }
     });
+
+    function showWebApp(url) {
+        const source = lockedWebUrl || url || (localShell ? 'Local copy' : 'Unavailable');
+        $('meta-web').textContent = 'Current web app: ' + source + (lockedWebUrl ? ' (fixed at install time)' : '');
+    }
 
     function renderBadge() {
         if (envLocked) badgeCurrent.textContent = 'Fixed at install time';
@@ -967,6 +1001,18 @@ PROFILES="core guard classify" ./selfhost.sh</pre>
         active = s.active || null;
         metaActive.textContent = active || 'none (no server chosen yet)';
         envLocked = !!s.envOverridden;
+        localShell = !!s.embed?.local;
+        lockedWebUrl = s.embed?.lockedUrl || '';
+        cloudWebUrl = s.embed?.cloudUrl || '';
+        if (active) showWebApp(s.embed?.active);
+        if (lockedWebUrl) {
+            $('web-hint').textContent = 'BEEFLOW_EMBED_BASE_URL fixes the web app at install time for every server.';
+            inputWebUrl.value = lockedWebUrl;
+            inputWebUrl.disabled = true;
+        }
+        if (envLocked && active && active !== cloudUrl && !localShell && !s.embed?.active) {
+            metaActive.textContent += ' — Set BEEFLOW_EMBED_BASE_URL at registration or mount the web app at /app/public.';
+        }
         if (!active && !envLocked) lookNearby();
         if (s.selfHostingDocsUrl) {
             linkSelfHosting.href = s.selfHostingDocsUrl;
@@ -998,7 +1044,7 @@ PROFILES="core guard classify" ./selfhost.sh</pre>
             const isCloud = active === cloudUrl;
             if (!isCloud) {
                 inputUrl.value = active;
-                inputWebUrl.value = (s.chosen && s.chosen.apiBaseUrl === active && s.chosen.embedBaseUrl) || '';
+                if (!lockedWebUrl) inputWebUrl.value = (s.chosen && s.chosen.apiBaseUrl === active && s.chosen.embedBaseUrl) || '';
             }
             setMode(isCloud ? 'cloud' : 'self-hosted');
         }

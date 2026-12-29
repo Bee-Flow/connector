@@ -10,7 +10,7 @@
 //   - The API target follows config.apiBaseUrl at request time.
 //   - Long-lived streams cannot starve other requests, and a request that
 //     waits for a socket still gets an answer.
-//   - The shell falls back to the baked bundle on an upstream 5xx (and a
+//   - The shell uses the local shell on an upstream 5xx (and a
 //     missing index.html), not only on a network error.
 
 const test = require('node:test');
@@ -78,8 +78,8 @@ async function apiConnector(proxyModule) {
     return listen(http.createServer(app));
 }
 
-async function shellConnector(proxyModule, fallbackBody = 'BAKED_SHELL') {
-    const mw = proxyModule.buildEmbedProxy();
+async function shellConnector(proxyModule, fallbackBody = 'LOCAL_SHELL', mounted = false) {
+    const mw = proxyModule.buildEmbedProxy(mounted);
     const fellBackFor = [];
     const app = express();
     app.use((req, res, next) => {
@@ -282,7 +282,7 @@ test('a request queued behind a socket cap still gets an answer within the heade
     }
 });
 
-test('shell proxy falls back to the baked shell on an upstream 5xx and on a missing index.html', async () => {
+test('shell proxy uses the local shell on an upstream 5xx and on a missing index.html', async () => {
     let status = 503;
     const up = http.createServer((req, res) => {
         res.statusCode = status;
@@ -295,15 +295,15 @@ test('shell proxy falls back to the baked shell on an upstream 5xx and on a miss
     const { srv, fellBackFor } = await shellConnector(proxy);
     try {
         let res = await request(urlOf(srv), '/index.html');
-        assert.equal(res.text, 'BAKED_SHELL', 'a 503 from the frontend host must not reach the Nextcloud frame');
+        assert.equal(res.text, 'LOCAL_SHELL', 'a 503 from the frontend host must not reach the Nextcloud frame');
         res = await request(urlOf(srv), '/assets/app-1.js');
-        assert.equal(res.text, 'BAKED_SHELL');
+        assert.equal(res.text, 'LOCAL_SHELL');
         // The fallback sees the connector-local path, not the /embed one.
         assert.deepEqual(fellBackFor, ['/index.html', '/assets/app-1.js']);
 
         status = 404;
         res = await request(urlOf(srv), '/');
-        assert.equal(res.text, 'BAKED_SHELL', 'a missing index.html falls back');
+        assert.equal(res.text, 'LOCAL_SHELL', 'a missing index.html falls back');
         res = await request(urlOf(srv), '/assets/gone.js');
         assert.equal(res.status, 404, 'a missing asset stays a 404');
 
@@ -313,6 +313,20 @@ test('shell proxy falls back to the baked shell on an upstream 5xx and on a miss
         assert.equal(res.text, 'upstream 200 /embed/assets/app-1.js');
         assert.equal(res.headers.etag, '"u1"');
         assert.equal(res.headers['set-cookie'], undefined, 'a frontend-host cookie never lands on the Nextcloud origin');
+    } finally {
+        await close(srv); await close(up);
+    }
+});
+
+test('a mounted embed build can provide a missing remote asset', async () => {
+    const up = http.createServer((_req, res) => { res.writeHead(404); res.end(); });
+    await listen(up);
+    const { proxy } = freshProxyModule({ BEEFLOW_EMBED_BASE_URL: urlOf(up) });
+    const { srv, fellBackFor } = await shellConnector(proxy, 'mounted asset', true);
+    try {
+        const res = await request(urlOf(srv), '/assets/local.js');
+        assert.equal(res.text, 'mounted asset');
+        assert.deepEqual(fellBackFor, ['/assets/local.js']);
     } finally {
         await close(srv); await close(up);
     }

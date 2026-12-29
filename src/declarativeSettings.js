@@ -32,6 +32,7 @@ const { parseAllowedUrl } = require('./remoteHost');
 const log = require('./log');
 const { errMessage } = require('./errors');
 const { probe } = require('./serverProbe');
+const { needsWebUrl } = require('./embedTarget');
 const { SETTINGS_FORM_CONSENT } = require('./setupTexts');
 
 const FORM_ID = 'beeflow_admin';
@@ -82,10 +83,12 @@ const FORM_SCHEME = {
         },
         {
             id: FIELD_WEB_URL,
-            title: 'Self-hosted web app URL (optional)',
+            title: 'Self-hosted web app URL',
             description: 'The address of your Bee Flow web app (the frontend, not the server). The app inside '
                 + 'Nextcloud is then loaded from there, so it is always the same version as your server. '
-                + 'Leave empty to use the copy built into the connector. Nothing is loaded from beeflow.nl.',
+                + 'Leave empty to keep the current web app for this server. '
+                + 'To reuse this web app with a different server, confirm both addresses on the connector setup page. '
+                + 'The standard image includes a local copy. The slim image needs a web app URL or a mounted copy. Nothing is loaded from beeflow.nl.',
             type: 'url',
             default: '',
             placeholder: 'https://app.your-domain.com',
@@ -176,7 +179,8 @@ function _resolveTargetUrl(values) {
  */
 function _resolveWebUrl(values) {
     if (values[FIELD_MODE] !== 'self-hosted') return '';
-    const url = (values[FIELD_WEB_URL] || '').trim().replace(/\/+$/, '');
+    const raw = values[FIELD_WEB_URL];
+    const url = typeof raw === 'string' ? raw.trim().replace(/\/+$/, '') : '';
     if (!url) return '';
     try {
         parseAllowedUrl(url, { label: 'Self-hosted web app URL' });
@@ -187,29 +191,10 @@ function _resolveWebUrl(values) {
     return url;
 }
 
-/**
- * Do two addresses name the same server? Compared the way a browser reads
- * them: the host in any case, the default port written or not, with or
- * without a trailing slash.
- * @param {string} a
- * @param {string} b
- * @returns {boolean}
- */
-function sameAddress(a, b) {
-    /** @param {string} value */
-    const key = (value) => {
-        try {
-            const u = new URL(value);
-            return `${u.origin}${u.pathname.replace(/\/+$/, '')}${u.search}`;
-        } catch {
-            return String(value).replace(/\/+$/, '');
-        }
-    };
-    return key(a) === key(b);
-}
-
 /** @type {string | null} */
 let _lastApplied = null;
+/** @type {string | null} */
+let _lastReadForm = null;
 
 let _envPinLogged = false;
 
@@ -323,16 +308,25 @@ async function applyStoredValuesIfChanged() {
     // until then, also once a server is chosen on the setup page and after a
     // restart.
     const target = _resolveTargetUrl(values);
-    if (_isNoted(target)) return;
     const webUrl = _resolveWebUrl(values);
     const mode = values[FIELD_MODE] === 'self-hosted' ? 'self-hosted' : 'cloud';
-    const fingerprint = target ? `${mode}|${target}|${webUrl}` : null;
+    const fingerprint = target ? JSON.stringify([mode, target, webUrl]) : null;
+    _lastReadForm = fingerprint || '';
+    if (_isNoted(target)) return;
+    if (setupConfig.preservesManualChoice(_lastReadForm, target, webUrl)) {
+        _lastApplied = null;
+        return;
+    }
     // The form named a server the connector did not switch to, and names
     // something else now ("No change", the server in use, another server):
     // that request is withdrawn.
     if (_rejectedSwitch && _rejectedSwitch !== fingerprint) _withdrawRejectedSwitch();
     if (!target) return; // "No change", or self-hosted with an empty URL — no-op
     if (fingerprint === _lastApplied) return;
+    // The form cannot confirm a pair of addresses. Leave the old binding
+    // untouched until the administrator changes the field or uses /setup.
+    if (setupConfig.reusesWebApp(target, webUrl)) return;
+    if (!webUrl && needsWebUrl(target)) return; // incomplete slim choice: keep the current binding
 
     // A first choice: is there a Bee Flow server at that address? Until one
     // answers, nothing is saved and nothing about this Nextcloud is sent; the
@@ -349,15 +343,14 @@ async function applyStoredValuesIfChanged() {
         _probeFailureLogged = null;
     }
 
-    if (config.apiBaseUrl && sameAddress(target, config.apiBaseUrl)) {
-        // Same server: nothing to re-bootstrap. Only the web app URL may have
-        // changed (or this is the first poll after a restart); keep the saved
-        // choice in step with the form so the shell follows it (#401).
+    if (config.apiBaseUrl && setupConfig.sameAddress(target, config.apiBaseUrl)) {
+        // An empty or invalid field is not a request to erase a working
+        // setup-page choice, including the first poll after a restart.
         const stored = setupConfig.get();
-        if ((stored?.embedBaseUrl || '') !== webUrl) {
+        if (webUrl && (stored?.apiBaseUrl !== config.apiBaseUrl || stored.embedBaseUrl !== webUrl)) {
             try {
-                setupConfig.save({ mode, apiBaseUrl: config.apiBaseUrl, embedBaseUrl: webUrl || null });
-                log.info(`[Settings] web app URL for the embedded app: ${webUrl || '(the copy built into the connector)'}`);
+                setupConfig.save({ mode, apiBaseUrl: config.apiBaseUrl, embedBaseUrl: webUrl });
+                log.info('[Settings] saved the web app URL for this server.');
             } catch (err) {
                 log.warn(`[Settings] web app URL not saved: ${errMessage(err)}`);
                 return;
@@ -450,6 +443,7 @@ function stopPolling() {
 function _resetForTests() {
     _lastApplied = null;
     _envPinLogged = false;
+    _lastReadForm = null;
     _noted = undefined;
     _baselineWanted = undefined;
     _probeFailureLogged = null;
@@ -464,5 +458,6 @@ module.exports = {
     applyStoredValuesIfChanged,
     startPolling,
     stopPolling,
+    lastReadForm: () => _lastReadForm,
     _resetForTests,
 };

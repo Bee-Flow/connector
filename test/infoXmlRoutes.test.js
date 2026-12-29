@@ -125,6 +125,14 @@ const EXPECTED = [
     // what authenticates it. A USER/ADMIN level here silently kills every push
     // trigger — the exact failure mode this whole rewrite exists to fix.
     ['hooks/nextcloud', 'POST', ACCESS.PUBLIC],
+    ['hooks/studio-menus', 'POST', ACCESS.PUBLIC],
+    ['hooks/windmill-inventory', 'POST', ACCESS.PUBLIC],
+    // TalkBotController delivers directly. The browser proxy must never
+    // provide anonymous access to the bot or to future hooks by default.
+    ['hooks/talk', 'POST', ACCESS.ADMIN],
+    ['hooks/talk/', 'POST', ACCESS.ADMIN],
+    ['hooks/other', 'POST', ACCESS.USER],
+    ['hooks/nextcloud/other', 'POST', ACCESS.USER],
     // Ordinary SPA traffic.
     ['api/health', 'GET', ACCESS.USER],
     ['auth/user', 'GET', ACCESS.USER],
@@ -182,13 +190,27 @@ test('the supported-version floor tracks Nextcloud maintenance, not history', ()
     assert.ok(Number(dep[2]) >= min);
 });
 
+test('only the three independently authenticated hooks allow public POSTs in both proxy modes', () => {
+    const publicHooks = ['nextcloud', 'studio-menus', 'windmill-inventory'];
+    for (const suffix of [...publicHooks, 'talk', 'talk/', 'Talk', 'unknown', 'nextcloud/more']) {
+        const path = '/hooks/' + suffix;
+        // HaRP uses case-sensitive paths. A case variant may hit USER but
+        // must never match a public rule, regardless of rule ordering.
+        for (const flags of ['', 'i']) {
+            const matches = routes.filter(r => r.access === ACCESS.PUBLIC && r.verb.includes('POST')
+                && new RegExp(r.url, flags).test(path));
+            assert.equal(matches.length, publicHooks.includes(suffix) ? 1 : 0, path);
+        }
+    }
+});
+
 test('the static-secret hooks route carries brute-force protection; the HMAC route does not', () => {
     const xml = fs.readFileSync(INFO_XML, 'utf8');
     const routeOf = (needle) => {
         const all = [...xml.matchAll(/<route>([\s\S]*?)<\/route>/g)].map(m => m[1]);
         return all.find(r => r.includes(needle));
     };
-    const hooks = routeOf('hooks\\/');
+    const hooks = routeOf('hooks\\/nextcloud');
     assert.ok(hooks, 'the hooks route must exist');
     assert.match(hooks, /<bruteforce_protection>\s*\[[^\]]*401/,
         'hooks/ is guarded by a STATIC header secret — the one connector credential worth guessing at, '

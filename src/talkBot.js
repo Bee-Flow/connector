@@ -15,20 +15,10 @@
  * It must survive container restarts, so it is persisted alongside the
  * tenant-key cache in APP_PERSISTENT_STORAGE.
  *
- * INBOUND auth — this is the subtle part. Because the bot is registered THROUGH
- * AppAPI, Nextcloud does not POST deliveries straight to this route. Talk POSTs
- * them to AppAPI's own proxy route, AppAPI verifies the Talk HMAC itself
- * (X-Nextcloud-Talk-Signature over X-Nextcloud-Talk-Random + raw body), and only
- * then forwards to this ExApp via requestToExApp with a NULL userId. The
- * forwarded request therefore carries the ordinary AppAPI headers —
- * `AUTHORIZATION-APP-API: base64(":"+APP_SECRET)` + EX-APP-ID — and a re-encoded
- * JSON body; the X-Nextcloud-Talk-* headers are gone. So we authenticate the
- * shared secret here (exactly like the /trigger and /files-action service
- * calls), NOT a Talk signature — verifying a Talk signature on this route 401s
- * every real delivery, which is why the bot's @mention/reaction features were
- * silently dead before this. (This route is mounted before the AppAPI gate in
- * server.js because AppAPI's forward carries an empty userId, which that gate
- * rejects; the secret check below is the equivalent boundary.)
+ * AppAPI's TalkBotController verifies the Talk HMAC, then delivers JSON via
+ * requestToExApp without a user session or the original signature. Keep the
+ * bot URL stable so existing room memberships survive. The manifest excludes
+ * anonymous proxy traffic and talkDeliveryAuth rejects all user sessions.
  *
  * Payloads are Activity Streams 2.0:
  *   type "Create" + object.name "message"  → a chat message
@@ -43,21 +33,16 @@ const fs = require('fs');
 const path = require('path');
 const config = require('./config');
 const { withWarmupRetry, appApiHeaders } = require('./appApiClient');
-const { secretMatches, decodeAuthHeader } = require('./auth');
+const { verifyInboundAppApi } = require('./talkDeliveryAuth');
 const rateLimit = require('./rateLimit');
 const log = require('./log');
 const { errMessage } = require('./errors');
 const { t, userLanguage } = require('./l10n');
 
-// Brute-force gate on the inbound AppAPI shared-secret check. AppAPI itself
-// never presents a bad one, so only failures are billed and real deliveries are
-// never throttled. Verified BEFORE it can block, so a flood of forged requests
-// (this route is PUBLIC) can never lock out a legitimate delivery.
+// Bill only rejected calls so valid deliveries are never throttled.
 const sigLimiter = rateLimit.penalise('talk-bot-auth', { limit: 60, windowMs: 60_000 });
 
 const TALK_BOT_API = '/ocs/v2.php/apps/app_api/api/v1/talk_bot';
-// Declared PUBLIC in appinfo/info.xml: Talk calls it with no user session and
-// authenticates with its own signature instead.
 const BOT_ROUTE = '/hooks/talk';
 const SECRET_FILE = 'talk-bot.json';
 
@@ -122,17 +107,14 @@ async function saysNoTalkBots(res) {
 /**
  * Register the bot with Talk (via AppAPI) and keep the secret it returns.
  *
- * NOT idempotent upstream: AppAPI mints a new secret on every registration,
- * and Talk refuses a bot whose URL is already registered with another secret
- * (an OCS 500, "Bot with the same URL and a different secret is already
- * registered"; the cause is only in Nextcloud's log). So on every start after
- * the first, the POST fails (#281):
+ * Current AppAPI reuses the saved secret for the same app id and route.
+ * Earlier versions could mint another secret on re-registration, which
+ * Talk refuses for an existing bot URL (OCS 500, #281):
  *   - with a stored secret, that is the bot Talk already has: keep it. Deleting
  *     it to re-register would also drop the bot from every conversation it was
  *     added to (the same reason a container stop no longer unregisters it,
  *     see shutdown.js).
- *   - without one (fresh volume), the registered bot is unusable to us (no
- *     secret to verify deliveries or sign replies with): remove it and
+ *   - without one (fresh volume), we cannot sign replies: remove it and
  *     register again.
  */
 async function registerTalkBot() {
@@ -174,8 +156,7 @@ async function registerTalkBot() {
     const body = /** @type {{ ocs?: { data?: { secret?: string } } } | null} */ (await res.json().catch(() => null));
     const secret = body?.ocs?.data?.secret;
     if (!secret) {
-        // Without the secret we cannot verify a single delivery, so treat this
-        // as a failure rather than reporting a bot that can never be trusted.
+        // The bot needs its own secret to sign replies.
         log.warn('[TalkBot] Nextcloud did not return a bot secret — chat triggers will not work.');
         return { ok: false, reason: 'no-secret' };
     }
@@ -192,23 +173,6 @@ async function unregisterTalkBot() {
         body: JSON.stringify({ route: BOT_ROUTE }),
         signal: AbortSignal.timeout(2_000),
     }).catch(() => {});
-}
-
-/**
- * Verify an inbound delivery forwarded by AppAPI. The forwarded request is
- * authenticated by the AppAPI shared secret (base64(userId:APP_SECRET), with an
- * empty userId for this service-level forward) — the same boundary auth.js
- * enforces for browser traffic. Constant-time via secretMatches; EX-APP-ID is
- * checked when present. Returns false on a missing/mismatched secret.
- * @param {import('express').Request} req
- * @returns {boolean}
- */
-function verifyInboundAppApi(req) {
-    const decoded = decodeAuthHeader(req.headers['authorization-app-api']);
-    if (!decoded || !secretMatches(decoded.secret)) return false;
-    const appId = req.headers['ex-app-id'];
-    if (appId && appId !== config.appId) return false;
-    return true;
 }
 
 /**
@@ -262,13 +226,23 @@ function verifyInboundAppApi(req) {
  */
 function mapActivity(body) {
     if (!body || typeof body !== 'object') return null;
-    const token = body.target?.id || body.object?.id || null;
-    const roomName = body.target?.name || body.object?.name || null;
+    // Keep the conversation and the message distinct. A message id cannot
+    // stand in for the destination of a reply or the scope of a reaction.
+    const token = body.target?.id;
+    const messageId = body.type === 'Undo' ? body.object?.object?.id : body.object?.id;
+    if (typeof token !== 'string' || !token || token !== token.trim()) return null;
+    if (typeof messageId === 'number') {
+        if (!Number.isSafeInteger(messageId) || messageId < 1) return null;
+    } else if (typeof messageId !== 'string' || !/^[1-9]\d*$/.test(messageId)) {
+        return null;
+    }
+    const roomName = body.target?.name || null;
     // actor.id is "<type>/<id>", e.g. "users/ada-lovelace" or "bots/42".
-    const actorRaw = String(body.actor?.id || '');
+    const actorRaw = typeof body.actor?.id === 'string' ? body.actor.id : '';
     const slash = actorRaw.indexOf('/');
     const actorType = slash > 0 ? actorRaw.slice(0, slash) : null;
-    const actor = slash >= 0 ? actorRaw.slice(slash + 1) : (actorRaw || null);
+    const actor = actorType ? actorRaw.slice(slash + 1) : null;
+    if (!actor || actor !== actor.trim()) return null;
 
     if (body.type === 'Create' && body.object?.name === 'message') {
         // object.content is a JSON string with {message, parameters}; the
@@ -285,7 +259,7 @@ function mapActivity(body) {
         return {
             event: 'talk.message.received',
             payload: {
-                messageId: body.object.id ?? null,
+                messageId,
                 roomToken: token,
                 roomName,
                 actor,
@@ -311,12 +285,11 @@ function mapActivity(body) {
         // Reading the Like shape for both is why a removal used to arrive with
         // a null messageId and an empty reaction.
         const removed = body.type === 'Undo';
-        const reacted = removed ? body.object?.object : body.object;
         const emoji = removed ? body.object?.content : body.content;
         return {
             event: 'talk.reaction.added',
             payload: {
-                messageId: reacted?.id ?? null,
+                messageId,
                 roomToken: token,
                 roomName,
                 actor,
@@ -518,23 +491,19 @@ async function handleMention(payload) {
 
 const router = express.Router();
 
-// express.json: AppAPI forwards the delivery as a normal JSON body (it re-encodes
-// the request params), so there is no raw-body HMAC to preserve any more — the
-// inbound auth is the AppAPI shared secret, checked below.
-router.post(BOT_ROUTE, express.json({ type: () => true, limit: '256kb' }), async (req, res) => {
-    // Verify the shared secret FIRST, then bill only genuine failures — a valid
-    // delivery must never be locked out by a flood of forged ones on this PUBLIC
-    // route (see rateLimit.js and the ncProxy verify-first gate).
+// Authenticate before parsing any request body or resolving an actor.
+router.post(BOT_ROUTE, (req, res, next) => {
     if (!verifyInboundAppApi(req)) {
         const verdict = sigLimiter.fail();
         if (!verdict.allowed) {
             res.set('Retry-After', String(Math.ceil(sigLimiter.windowMs / 1000)));
             return res.status(429).json({ error: 'Too many invalid requests' });
         }
-        return res.status(401).json({ error: 'Invalid AppAPI shared secret' });
+        return res.status(401).json({ error: 'Invalid Talk delivery' });
     }
     sigLimiter.succeed();
-
+    return next();
+}, express.json({ type: () => true, limit: '256kb' }), (req, res) => {
     /** @type {TalkActivity | null} */
     const body = (req.body && typeof req.body === 'object') ? req.body : null;
     const mapped = mapActivity(body);
@@ -548,12 +517,15 @@ router.post(BOT_ROUTE, express.json({ type: () => true, limit: '256kb' }), async
         return res.status(503).json({ error: 'Connector not yet bootstrapped' });
     }
 
+    // A guest or bot id is useful event metadata, never a Nextcloud uid.
+    const ncUid = mapped.payload.actorType === 'users' ? mapped.payload.actor : null;
+
     // "@ in Talk": a human @mentioning the bot gets an inline agent answer, on
     // top of (not instead of) the automations forward below. Only humans, never a
     // bot's own messages — that would be an answer-to-my-own-answer loop.
     // Fire-and-forget so the webhook still returns promptly.
     if (mapped.event === 'talk.message.received'
-        && mapped.payload.actorType === 'users'
+        && ncUid
         && mentionsBot(mapped.payload)) {
         handleMention(mapped.payload)
             .catch(err => log.warn(`[TalkBot] handleMention crashed: ${errMessage(err)}`));
@@ -561,7 +533,7 @@ router.post(BOT_ROUTE, express.json({ type: () => true, limit: '256kb' }), async
 
     const payloadBody = JSON.stringify({
         event: mapped.event,
-        ncUid: mapped.payload.actor,
+        ncUid,
         payload: mapped.payload,
     });
     const ts = Math.floor(Date.now() / 1000);
